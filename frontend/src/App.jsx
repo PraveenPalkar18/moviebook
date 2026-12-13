@@ -1,6 +1,15 @@
 import React, { useState } from "react";
 import { Link, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
-import { getBookings, getMovie, getMovies, getSeats, getShows, createBooking } from "./api";
+import {
+  createBooking,
+  createMovieReview,
+  getBookings,
+  getMovie,
+  getMovieReviews,
+  getMovies,
+  getSeats,
+  getShows,
+} from "./api";
 import AdminPage from "./AdminPage.jsx";
 
 function useLoad(loader, dependencies) {
@@ -66,6 +75,11 @@ function HomePage() {
                       <span className="badge genre-badge">{movie.genre}</span>
                     </div>
                     <p className="small text-secondary mb-2">{movie.duration} min</p>
+                    <p className="movie-rating mb-2" aria-label={movie.review_count ? `Rated ${movie.average_rating} out of 5 from ${movie.review_count} reviews` : "No reviews yet"}>
+                      {movie.review_count
+                        ? <><span aria-hidden="true">★</span> {Number(movie.average_rating).toFixed(1)} <small>({movie.review_count} review{movie.review_count === 1 ? "" : "s"})</small></>
+                        : <small>No reviews yet</small>}
+                    </p>
                     <p className="movie-description">{movie.description}</p>
                     <Link className="btn btn-primary w-100 mt-2" to={`/movies/${movie.id}`}>Book now</Link>
                   </div>
@@ -110,7 +124,161 @@ function MoviePage() {
           </div>
         </div>
       )}
+      {movieState.data && <MovieReviews movieId={Number(id)} />}
     </main>
+  );
+}
+
+function MovieReviews({ movieId }) {
+  const [refresh, setRefresh] = useState(0);
+  const reviewState = useLoad(() => getMovieReviews(movieId), [movieId, refresh]);
+  const [sort, setSort] = useState("NEWEST");
+  const [bookingId, setBookingId] = useState("");
+  const [email, setEmail] = useState("");
+  const [rating, setRating] = useState(0);
+  const [review, setReview] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  async function submitReview(event) {
+    event.preventDefault();
+    setSubmitting(true);
+    setSubmitError("");
+    setNotice("");
+    try {
+      await createMovieReview({
+        movieId,
+        bookingId: Number(bookingId),
+        email,
+        rating,
+        review,
+      });
+      setBookingId("");
+      setEmail("");
+      setRating(0);
+      setReview("");
+      setNotice("Thanks for sharing your review.");
+      setRefresh((current) => current + 1);
+    } catch (error) {
+      setSubmitError(error.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  const reviews = reviewState.data?.reviews || [];
+  const sortedReviews = [...reviews].sort((first, second) => {
+    if (sort === "HIGHEST") return second.rating - first.rating || second.id - first.id;
+    if (sort === "LOWEST") return first.rating - second.rating || second.id - first.id;
+    return new Date(second.created_at) - new Date(first.created_at) || second.id - first.id;
+  });
+
+  return (
+    <section className="movie-reviews mt-5" aria-labelledby="movie-reviews-heading">
+      <div className="review-section-heading">
+        <div>
+          <p className="eyebrow mb-1">AUDIENCE REVIEWS</p>
+          <h2 className="h3 fw-bold" id="movie-reviews-heading">Ratings and reviews</h2>
+        </div>
+        {reviewState.data?.review_count > 0 && (
+          <p className="review-average mb-0">
+            <strong><span aria-hidden="true">★</span> {Number(reviewState.data.average_rating).toFixed(1)}</strong>
+            <span className="text-secondary"> / 5 · {reviewState.data.review_count} review{reviewState.data.review_count === 1 ? "" : "s"}</span>
+          </p>
+        )}
+      </div>
+      <Status loading={reviewState.loading} error={reviewState.error} />
+      {reviewState.data && (
+        <>
+          {reviewState.data.review_count > 0 && (
+            <div className="rating-breakdown mt-3" aria-label="Rating distribution">
+              {[5, 4, 3, 2, 1].map((stars) => {
+                const count = reviewState.data.rating_breakdown[stars];
+                const width = `${(count / reviewState.data.review_count) * 100}%`;
+                return (
+                  <div className="rating-breakdown-row" key={stars}>
+                    <span>{stars} <span aria-hidden="true">★</span></span>
+                    <div className="rating-breakdown-track"><span style={{ width }} /></div>
+                    <small>{count}</small>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <form className="review-form mt-4" onSubmit={submitReview}>
+            <h3 className="h5 fw-bold">Write a review</h3>
+            <p className="small text-secondary">Reviews are available after your booked show has finished. Use the booking ID and email from your reservation.</p>
+            <div className="row g-3">
+              <div className="col-md-4">
+                <label className="form-label" htmlFor="review-booking-id">Booking ID</label>
+                <input id="review-booking-id" className="form-control" type="number" min="1" step="1" value={bookingId} onChange={(event) => setBookingId(event.target.value)} required />
+              </div>
+              <div className="col-md-8">
+                <label className="form-label" htmlFor="review-email">Booking email</label>
+                <input id="review-email" className="form-control" type="email" maxLength="254" value={email} onChange={(event) => setEmail(event.target.value)} required />
+              </div>
+              <div className="col-12">
+                <span className="form-label d-block">Your rating</span>
+                <div className="review-star-input" role="group" aria-label="Choose a rating from 1 to 5 stars">
+                  {[1, 2, 3, 4, 5].map((stars) => (
+                    <button
+                      aria-label={`${stars} star${stars === 1 ? "" : "s"}`}
+                      aria-pressed={rating === stars}
+                      className={stars <= rating ? "active" : ""}
+                      key={stars}
+                      onClick={() => setRating(stars)}
+                      type="button"
+                    >★</button>
+                  ))}
+                  <span className="small text-secondary">{rating ? `${rating} out of 5` : "Select 1–5 stars"}</span>
+                </div>
+              </div>
+              <div className="col-12">
+                <label className="form-label" htmlFor="review-text">Your review</label>
+                <textarea id="review-text" className="form-control" rows="3" minLength="3" maxLength="500" value={review} onChange={(event) => setReview(event.target.value)} placeholder="Share a few thoughts about the movie…" required />
+                <small className="text-secondary">{review.trim().length}/500 characters</small>
+              </div>
+            </div>
+            {submitError && <div className="alert alert-danger mt-3 mb-0" role="alert">{submitError}</div>}
+            {notice && <div className="alert alert-success mt-3 mb-0" role="status">{notice}</div>}
+            <button className="btn btn-primary mt-3" type="submit" disabled={submitting || !rating}>
+              {submitting ? "Submitting…" : "Submit review"}
+            </button>
+          </form>
+          <div className="reviews-toolbar mt-5">
+            <h3 className="h5 fw-bold mb-0">All reviews ({reviewState.data.review_count})</h3>
+            {reviews.length > 1 && (
+              <div>
+                <label className="form-label mb-1" htmlFor="review-sort">Sort reviews</label>
+                <select id="review-sort" className="form-select form-select-sm" value={sort} onChange={(event) => setSort(event.target.value)}>
+                  <option value="NEWEST">Newest first</option>
+                  <option value="HIGHEST">Highest rated</option>
+                  <option value="LOWEST">Lowest rated</option>
+                </select>
+              </div>
+            )}
+          </div>
+          {!reviews.length ? <p className="text-secondary mt-3">No reviews yet. Be the first after seeing the movie.</p> : (
+            <div className="review-list mt-3">
+              {sortedReviews.map((item) => (
+                <article className="review-card" key={item.id}>
+                  <div className="review-card-heading">
+                    <strong>{item.customer_name}</strong>
+                    <time className="small text-secondary" dateTime={item.created_at}>{formatReviewDate(item.created_at)}</time>
+                  </div>
+                  <p className="review-card-rating" aria-label={`${item.rating} out of 5 stars`}>
+                    <span aria-hidden="true">{"★".repeat(item.rating)}{"☆".repeat(5 - item.rating)}</span>
+                    <small>{item.rating}/5</small>
+                  </p>
+                  <p className="mb-0 review-card-text">{item.review_text}</p>
+                </article>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 
@@ -301,6 +469,10 @@ function formatDate(value) {
 
 function formatTime(value) {
   return new Date(value).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
+
+function formatReviewDate(value) {
+  return new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
 export default function App() {

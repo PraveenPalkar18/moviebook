@@ -17,8 +17,26 @@ function parseId(value) {
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
+const movieRatingFields = `
+  m.*,
+  (SELECT ROUND(AVG(r.rating), 1)
+   FROM reviews r
+   JOIN bookings b ON b.id = r.booking_id
+   JOIN shows s ON s.id = b.show_id
+   WHERE s.movie_id = m.id) AS average_rating,
+  (SELECT COUNT(*)
+   FROM reviews r
+   JOIN bookings b ON b.id = r.booking_id
+   JOIN shows s ON s.id = b.show_id
+   WHERE s.movie_id = m.id) AS review_count
+`;
+
 app.get("/api/movies", (req, res) => {
-  const movies = db.prepare("SELECT * FROM movies ORDER BY id").all();
+  const movies = db.prepare(`
+    SELECT ${movieRatingFields}
+    FROM movies m
+    ORDER BY m.id
+  `).all();
   res.json(movies);
 });
 
@@ -26,9 +44,120 @@ app.get("/api/movies/:id", (req, res) => {
   const id = parseId(req.params.id);
   if (!id) return res.status(400).json({ error: "Movie ID must be a positive integer." });
 
-  const movie = db.prepare("SELECT * FROM movies WHERE id = ?").get(id);
+  const movie = db.prepare(`
+    SELECT ${movieRatingFields}
+    FROM movies m
+    WHERE m.id = ?
+  `).get(id);
   if (!movie) return res.status(404).json({ error: "Movie not found." });
   res.json(movie);
+});
+
+app.get("/api/movies/:id/reviews", (req, res) => {
+  const movieId = parseId(req.params.id);
+  if (!movieId) return res.status(400).json({ error: "Movie ID must be a positive integer." });
+  if (!db.prepare("SELECT id FROM movies WHERE id = ?").get(movieId)) {
+    return res.status(404).json({ error: "Movie not found." });
+  }
+
+  const reviews = db.prepare(`
+    SELECT r.id, r.rating, r.review_text, r.created_at, b.customer_name
+    FROM reviews r
+    JOIN bookings b ON b.id = r.booking_id
+    JOIN shows s ON s.id = b.show_id
+    WHERE s.movie_id = ?
+    ORDER BY r.created_at DESC, r.id DESC
+  `).all(movieId);
+  const summary = db.prepare(`
+    SELECT ROUND(AVG(r.rating), 1) AS average_rating, COUNT(r.id) AS review_count
+    FROM reviews r
+    JOIN bookings b ON b.id = r.booking_id
+    JOIN shows s ON s.id = b.show_id
+    WHERE s.movie_id = ?
+  `).get(movieId);
+  const ratingBreakdown = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  db.prepare(`
+    SELECT r.rating, COUNT(*) AS count
+    FROM reviews r
+    JOIN bookings b ON b.id = r.booking_id
+    JOIN shows s ON s.id = b.show_id
+    WHERE s.movie_id = ?
+    GROUP BY r.rating
+  `).all(movieId).forEach(({ rating, count }) => {
+    ratingBreakdown[rating] = count;
+  });
+
+  res.json({ reviews, ...summary, rating_breakdown: ratingBreakdown });
+});
+
+app.post("/api/reviews", (req, res) => {
+  const { bookingId: rawBookingId, movieId: rawMovieId, email: rawEmail, rating, review: rawReview } = req.body || {};
+  const bookingId = parseId(rawBookingId);
+  const movieId = parseId(rawMovieId);
+  const email = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
+  const review = typeof rawReview === "string" ? rawReview.trim() : "";
+
+  if (!bookingId) return res.status(400).json({ error: "Enter a valid booking ID." });
+  if (!movieId) return res.status(400).json({ error: "Select a valid movie." });
+  if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ error: "Enter the email address used for the booking." });
+  }
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+    return res.status(400).json({ error: "Choose a rating from 1 to 5 stars." });
+  }
+  if (review.length < 3 || review.length > 500) {
+    return res.status(400).json({ error: "Review must be between 3 and 500 characters." });
+  }
+
+  try {
+    const createReview = db.transaction(() => {
+      const booking = db.prepare(`
+        SELECT b.id, b.status, b.customer_name, s.show_time, m.duration
+        FROM bookings b
+        JOIN shows s ON s.id = b.show_id
+        JOIN movies m ON m.id = s.movie_id
+        WHERE b.id = ? AND s.movie_id = ? AND LOWER(b.customer_email) = ?
+      `).get(bookingId, movieId, email);
+
+      if (!booking) return { statusCode: 404, error: "No booking found for that ID, email and movie." };
+      if (booking.status !== "CONFIRMED") {
+        return { statusCode: 409, error: "Only confirmed bookings can be reviewed." };
+      }
+
+      const showEnd = Date.parse(booking.show_time) + booking.duration * 60 * 1000;
+      if (!Number.isFinite(showEnd) || showEnd > Date.now()) {
+        return { statusCode: 409, error: "You can review this movie after your show has finished." };
+      }
+      if (db.prepare("SELECT id FROM reviews WHERE booking_id = ?").get(bookingId)) {
+        return { statusCode: 409, error: "This booking has already submitted a review." };
+      }
+
+      const { lastInsertRowid } = db.prepare(`
+        INSERT INTO reviews (booking_id, rating, review_text) VALUES (?, ?, ?)
+      `).run(bookingId, rating, review);
+      const createdAt = db.prepare("SELECT created_at FROM reviews WHERE id = ?").get(lastInsertRowid).created_at;
+      return {
+        statusCode: 201,
+        review: {
+          id: Number(lastInsertRowid),
+          rating,
+          review_text: review,
+          created_at: createdAt,
+          customer_name: booking.customer_name,
+        },
+      };
+    });
+
+    const result = createReview();
+    if (result.error) return res.status(result.statusCode).json({ error: result.error });
+    res.status(result.statusCode).json(result.review);
+  } catch (error) {
+    if (error.code === "SQLITE_CONSTRAINT_UNIQUE") {
+      return res.status(409).json({ error: "This booking has already submitted a review." });
+    }
+    console.error("Could not create movie review:", error);
+    res.status(500).json({ error: "Unable to submit review. Please try again." });
+  }
 });
 
 app.get("/api/movies/:id/shows", (req, res) => {
@@ -414,6 +543,27 @@ app.get("/api/admin/bookings", (req, res) => {
     seats: booking.seats.split(",").map(Number).sort((a, b) => a - b),
   }));
   res.json(bookings);
+});
+
+app.get("/api/admin/reviews", (req, res) => {
+  const reviews = db.prepare(`
+    SELECT r.id, r.rating, r.review_text, r.created_at,
+           b.customer_name, m.title AS movie_title
+    FROM reviews r
+    JOIN bookings b ON b.id = r.booking_id
+    JOIN shows s ON s.id = b.show_id
+    JOIN movies m ON m.id = s.movie_id
+    ORDER BY r.created_at DESC, r.id DESC
+  `).all();
+  res.json(reviews);
+});
+
+app.delete("/api/admin/reviews/:id", (req, res) => {
+  const id = parseId(req.params.id);
+  if (!id) return res.status(400).json({ error: "Review ID must be a positive integer." });
+  const result = db.prepare("DELETE FROM reviews WHERE id = ?").run(id);
+  if (!result.changes) return res.status(404).json({ error: "Review not found." });
+  res.status(204).end();
 });
 
 app.use((error, req, res, next) => {

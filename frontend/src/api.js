@@ -31,6 +31,9 @@ export const createBooking = (booking) =>
   request("/bookings", { method: "POST", body: JSON.stringify(booking) });
 export const getBookings = (email) =>
   request(`/bookings?email=${encodeURIComponent(email)}`);
+export const getMovieReviews = (id) => request(`/movies/${id}/reviews`);
+export const createMovieReview = (review) =>
+  request("/reviews", { method: "POST", body: JSON.stringify(review) });
 
 export const loginAdmin = (credentials) =>
   request("/admin/login", { method: "POST", body: JSON.stringify(credentials) });
@@ -64,3 +67,5 @@ export const saveAdminShow = (show, id) =>
   });
 export const deleteAdminShow = (id) => adminRequest(`/shows/${id}`, { method: "DELETE" });
 export const getAdminBookings = () => adminRequest("/bookings");
+export const getAdminReviews = () => adminRequest("/reviews");
+export const deleteAdminReview = (id) => adminRequest(`/reviews/${id}`, { method: "DELETE" });
