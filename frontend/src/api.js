@@ -27,6 +27,8 @@ export const getMovies = () => request("/movies");
 export const getMovie = (id) => request(`/movies/${id}`);
 export const getShows = (id) => request(`/movies/${id}/shows`);
 export const getSeats = (id) => request(`/shows/${id}/seats`);
+export const getRecommendations = (email) =>
+  request(`/recommendations${email ? `?email=${encodeURIComponent(email)}` : ""}`);
 export const createBooking = (booking) =>
   request("/bookings", { method: "POST", body: JSON.stringify(booking) });
 export const getBookings = (email) =>

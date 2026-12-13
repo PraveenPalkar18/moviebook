@@ -20,6 +20,11 @@ a { text-decoration: none; }
 .hero { background: linear-gradient(115deg, #eef2ff, #f8fafc 55%, #ecfdf5); }
 .hero .container { padding-top: 4.5rem !important; padding-bottom: 4.5rem !important; }
 .hero h1 { letter-spacing: -.045em; }
+.recommendations-section { border-bottom: 1px solid #e7eaf0; }
+.recommendations-heading { display: flex; justify-content: space-between; align-items: end; gap: 1.5rem; }
+.recommendation-email-form { display: flex; width: min(100%, 530px); align-items: center; gap: .5rem; }
+.recommendation-email-form .form-control { min-width: 130px; }
+.recommendation-reason { color: #475569; }
 .eyebrow { color: #2563eb; font-size: .72rem; font-weight: 800; letter-spacing: .12em; }
 .section-heading { display: flex; justify-content: space-between; align-items: end; }
 .movie-card { overflow: hidden; border: 1px solid #e7eaf0; border-radius: 14px; background: #fff; box-shadow: 0 5px 20px #1720330a; }
@@ -112,6 +117,11 @@ a { text-decoration: none; }
   .seat-grid { gap: .5rem; }
   .booking-form-wrap, .confirmation-card { padding: 1.25rem; }
   .booking-history-card { align-items: flex-start; }
+  .booking-history-ticket { align-items: flex-start; }
+  .recommendations-heading { align-items: flex-start; flex-direction: column; }
+  .recommendation-email-form { flex-wrap: wrap; }
+  .recommendation-email-form .form-control { flex-basis: 100%; }
+  .ticket-pass { align-items: flex-start; flex-wrap: wrap; }
   .review-section-heading, .review-card-heading, .reviews-toolbar { align-items: flex-start; flex-direction: column; }
   .review-form { padding: 1rem; }
   .admin-login-card { padding: 1.4rem; }

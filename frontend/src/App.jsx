@@ -7,6 +7,7 @@ import {
   getMovie,
   getMovieReviews,
   getMovies,
+  getRecommendations,
   getSeats,
   getShows,
 } from "./api";
@@ -49,6 +50,28 @@ function Status({ loading, error }) {
 
 function HomePage() {
   const { loading, error, data: movies } = useLoad(getMovies, []);
+  const [recommendationEmail, setRecommendationEmail] = useState(
+    () => sessionStorage.getItem("moviebookCustomerEmail") || "",
+  );
+  const [emailInput, setEmailInput] = useState(recommendationEmail);
+  const recommendationsState = useLoad(
+    () => getRecommendations(recommendationEmail),
+    [recommendationEmail],
+  );
+
+  function personalize(event) {
+    event.preventDefault();
+    const email = emailInput.trim().toLowerCase();
+    sessionStorage.setItem("moviebookCustomerEmail", email);
+    setRecommendationEmail(email);
+  }
+
+  function showPopular() {
+    sessionStorage.removeItem("moviebookCustomerEmail");
+    setEmailInput("");
+    setRecommendationEmail("");
+  }
+
   return (
     <>
       <section className="hero">
@@ -58,38 +81,77 @@ function HomePage() {
           <p className="text-secondary mt-3 mb-0">Pick a movie, choose your seats, and enjoy the show.</p>
         </div>
       </section>
+      <section className="container py-4 recommendations-section" aria-labelledby="recommendations-heading">
+        <div className="recommendations-heading">
+          <div>
+            <p className="eyebrow mb-1">{recommendationsState.data?.personalized ? "BASED ON YOUR BOOKINGS" : "POPULAR PICKS"}</p>
+            <h2 className="h3 fw-bold mb-1" id="recommendations-heading">Recommended for You</h2>
+            <p className="small text-secondary mb-0">
+              {recommendationsState.data?.message || "Discover movies picked for you."}
+            </p>
+          </div>
+          <form className="recommendation-email-form" onSubmit={personalize}>
+            <label className="visually-hidden" htmlFor="recommendation-email">Booking email</label>
+            <input
+              id="recommendation-email"
+              className="form-control"
+              type="email"
+              maxLength="254"
+              value={emailInput}
+              onChange={(event) => setEmailInput(event.target.value)}
+              placeholder="Booking email"
+              required
+            />
+            <button className="btn btn-outline-primary" type="submit">Personalize</button>
+            {recommendationEmail && <button className="btn btn-link" type="button" onClick={showPopular}>Show popular</button>}
+          </form>
+        </div>
+        <Status loading={recommendationsState.loading} error={recommendationsState.error} />
+        {recommendationsState.data && (
+          recommendationsState.data.recommendations.length
+            ? <MovieGrid movies={recommendationsState.data.recommendations} showReason />
+            : <p className="text-secondary mt-3">You’ve explored every movie currently available.</p>
+        )}
+      </section>
       <main className="container py-4">
         <div className="section-heading">
           <div><p className="eyebrow mb-1">NOW SHOWING</p><h2 className="h3 fw-bold">Find your film</h2></div>
         </div>
         <Status loading={loading} error={error} />
         {!loading && !error && (
-          <div className="row g-4 mt-1">
-            {movies.map((movie) => (
-              <div className="col-12 col-sm-6 col-lg-4 col-xl-3" key={movie.id}>
-                <article className="movie-card h-100">
-                  <img className="movie-poster" src={movie.poster_url} alt={`${movie.title} poster`} />
-                  <div className="p-3">
-                    <div className="d-flex justify-content-between align-items-start gap-2">
-                      <h3 className="h5 fw-bold mb-1">{movie.title}</h3>
-                      <span className="badge genre-badge">{movie.genre}</span>
-                    </div>
-                    <p className="small text-secondary mb-2">{movie.duration} min</p>
-                    <p className="movie-rating mb-2" aria-label={movie.review_count ? `Rated ${movie.average_rating} out of 5 from ${movie.review_count} reviews` : "No reviews yet"}>
-                      {movie.review_count
-                        ? <><span aria-hidden="true">★</span> {Number(movie.average_rating).toFixed(1)} <small>({movie.review_count} review{movie.review_count === 1 ? "" : "s"})</small></>
-                        : <small>No reviews yet</small>}
-                    </p>
-                    <p className="movie-description">{movie.description}</p>
-                    <Link className="btn btn-primary w-100 mt-2" to={`/movies/${movie.id}`}>Book now</Link>
-                  </div>
-                </article>
-              </div>
-            ))}
-          </div>
+          <MovieGrid movies={movies} />
         )}
       </main>
     </>
+  );
+}
+
+function MovieGrid({ movies, showReason = false }) {
+  return (
+    <div className="row g-4 mt-1">
+      {movies.map((movie) => (
+        <div className="col-12 col-sm-6 col-lg-4 col-xl-3" key={movie.id}>
+          <article className="movie-card h-100">
+            <img className="movie-poster" src={movie.poster_url} alt={`${movie.title} poster`} />
+            <div className="p-3">
+              <div className="d-flex justify-content-between align-items-start gap-2">
+                <h3 className="h5 fw-bold mb-1">{movie.title}</h3>
+                <span className="badge genre-badge">{movie.genre}</span>
+              </div>
+              <p className="small text-secondary mb-2">{movie.duration} min</p>
+              <p className="movie-rating mb-2" aria-label={movie.review_count ? `Rated ${movie.average_rating} out of 5 from ${movie.review_count} reviews` : "No reviews yet"}>
+                {movie.review_count
+                  ? <><span aria-hidden="true">★</span> {Number(movie.average_rating).toFixed(1)} <small>({movie.review_count} review{movie.review_count === 1 ? "" : "s"})</small></>
+                  : <small>No reviews yet</small>}
+              </p>
+              {showReason && <p className="recommendation-reason small mb-2">{movie.recommendation_reason}</p>}
+              <p className="movie-description">{movie.description}</p>
+              <Link className="btn btn-primary w-100 mt-2" to={`/movies/${movie.id}`}>Book now</Link>
+            </div>
+          </article>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -310,6 +372,7 @@ function SeatPage() {
         customerEmail,
         seats: selected,
       });
+      sessionStorage.setItem("moviebookCustomerEmail", customerEmail.trim().toLowerCase());
       navigate(`/confirmation/${booking.id}`, { state: { booking } });
     } catch (submitError) {
       setBookingError(submitError.message);
@@ -424,6 +487,7 @@ function BookingsPage() {
     setSearchState({ loading: true, error: "", data: null });
     try {
       const data = await getBookings(email);
+      sessionStorage.setItem("moviebookCustomerEmail", email.trim().toLowerCase());
       setSearchState({ loading: false, error: "", data });
     } catch (error) {
       setSearchState({ loading: false, error: error.message, data: null });

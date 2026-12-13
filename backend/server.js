@@ -176,6 +176,91 @@ app.get("/api/movies/:id/shows", (req, res) => {
   res.json(shows);
 });
 
+app.get("/api/recommendations", (req, res) => {
+  const rawEmail = req.query.email;
+  const email = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
+  if (rawEmail !== undefined && (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+    return res.status(400).json({ error: "Enter a valid booking email to personalize recommendations." });
+  }
+
+  const movies = db.prepare(`
+    SELECT ${movieRatingFields},
+           (SELECT COUNT(*)
+            FROM bookings b
+            JOIN shows s ON s.id = b.show_id
+            WHERE s.movie_id = m.id AND b.status = 'CONFIRMED') AS booking_count
+    FROM movies m
+  `).all();
+  const history = email ? db.prepare(`
+    SELECT m.id, m.genre, COUNT(b.id) AS booking_count
+    FROM bookings b
+    JOIN shows s ON s.id = b.show_id
+    JOIN movies m ON m.id = s.movie_id
+    WHERE LOWER(b.customer_email) = ? AND b.status = 'CONFIRMED'
+    GROUP BY m.id
+  `).all(email) : [];
+
+  if (!history.length) {
+    const popular = movies
+      .map((movie) => ({
+        ...movie,
+        recommendation_reason: movie.booking_count > 0 ? "Popular with moviegoers" : "Popular pick",
+      }))
+      .sort((first, second) =>
+        second.booking_count - first.booking_count ||
+        (second.average_rating || 0) - (first.average_rating || 0) ||
+        first.title.localeCompare(second.title)
+      )
+      .slice(0, 4);
+    return res.json({
+      personalized: false,
+      message: "Popular movies are shown until you have booking history.",
+      recommendations: popular,
+    });
+  }
+
+  const bookedMovieIds = new Set(history.map((item) => item.id));
+  const genreCounts = new Map();
+  let totalBookings = 0;
+  history.forEach((item) => {
+    genreCounts.set(item.genre, (genreCounts.get(item.genre) || 0) + item.booking_count);
+    totalBookings += item.booking_count;
+  });
+  const candidates = movies.filter((movie) => !bookedMovieIds.has(movie.id));
+  const maxPopularity = Math.max(0, ...candidates.map((movie) => movie.booking_count));
+  const recommendations = candidates
+    .map((movie) => {
+      const genreAffinity = (genreCounts.get(movie.genre) || 0) / totalBookings;
+      const ratingScore = (movie.average_rating ?? 3.5) / 5;
+      const popularityScore = maxPopularity ? movie.booking_count / maxPopularity : 0;
+      const score = genreAffinity * 0.6 + ratingScore * 0.3 + popularityScore * 0.1;
+      const reason = genreAffinity
+        ? `Because you booked ${movie.genre} movies`
+        : movie.average_rating >= 4
+          ? "Highly rated"
+          : "Popular with moviegoers";
+      return {
+        ...movie,
+        recommendation_score: Number(score.toFixed(4)),
+        recommendation_reason: reason,
+      };
+    })
+    .sort((first, second) =>
+      second.recommendation_score - first.recommendation_score ||
+      (second.average_rating || 0) - (first.average_rating || 0) ||
+      first.title.localeCompare(second.title)
+    )
+    .slice(0, 4);
+
+  res.json({
+    personalized: true,
+    message: recommendations.length
+      ? "Recommendations use your confirmed bookings, preferred genres and movie ratings."
+      : "You have booked all currently available movies.",
+    recommendations,
+  });
+});
+
 app.get("/api/shows/:id/seats", (req, res) => {
   const showId = parseId(req.params.id);
   if (!showId) return res.status(400).json({ error: "Show ID must be a positive integer." });
