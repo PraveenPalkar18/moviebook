@@ -1,9 +1,12 @@
 const express = require("express");
 const cors = require("cors");
+const { createHmac, randomBytes, timingSafeEqual } = require("node:crypto");
 const db = require("./db");
 
 const app = express();
 const port = process.env.PORT || 3001;
+const adminTokenSecret = process.env.ADMIN_TOKEN_SECRET || randomBytes(32).toString("hex");
+const adminTokenLifetime = 8 * 60 * 60 * 1000;
 
 app.use(cors());
 app.use(express.json());
@@ -148,6 +151,268 @@ app.get("/api/bookings", (req, res) => {
     seats: booking.seats.split(",").map(Number).sort((a, b) => a - b),
   }));
 
+  res.json(bookings);
+});
+
+function safeEqual(first, second) {
+  const firstBuffer = Buffer.from(first);
+  const secondBuffer = Buffer.from(second);
+  return firstBuffer.length === secondBuffer.length && timingSafeEqual(firstBuffer, secondBuffer);
+}
+
+function signAdminPayload(payload) {
+  return createHmac("sha256", adminTokenSecret).update(payload).digest("base64url");
+}
+
+function verifyAdminToken(token) {
+  const [payload, signature, extra] = token.split(".");
+  if (!payload || !signature || extra) return false;
+
+  const expectedSignature = signAdminPayload(payload);
+  if (!safeEqual(signature, expectedSignature)) return false;
+
+  try {
+    const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    return claims.role === "admin" && Number.isInteger(claims.expiresAt) && claims.expiresAt > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+app.post("/api/admin/login", (req, res) => {
+  const { username, password } = req.body || {};
+  const expectedUsername = process.env.ADMIN_USERNAME || "admin";
+  const expectedPassword = process.env.ADMIN_PASSWORD;
+
+  if (!expectedPassword) {
+    return res.status(503).json({ error: "Admin login is not configured. Set ADMIN_PASSWORD on the server." });
+  }
+  if (
+    typeof username !== "string" ||
+    typeof password !== "string" ||
+    !safeEqual(username, expectedUsername) ||
+    !safeEqual(password, expectedPassword)
+  ) {
+    return res.status(401).json({ error: "Incorrect admin username or password." });
+  }
+
+  const expiresAt = Date.now() + adminTokenLifetime;
+  const payload = Buffer.from(JSON.stringify({ role: "admin", expiresAt })).toString("base64url");
+  res.json({ token: `${payload}.${signAdminPayload(payload)}`, expiresAt });
+});
+
+function requireAdmin(req, res, next) {
+  const authorization = req.get("authorization") || "";
+  const token = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+
+  if (!token || !verifyAdminToken(token)) {
+    return res.status(401).json({ error: "Admin authentication is required. Please sign in again." });
+  }
+  next();
+}
+
+app.use("/api/admin", requireAdmin);
+
+function validateMovie(input) {
+  const movie = {
+    title: typeof input.title === "string" ? input.title.trim() : "",
+    description: typeof input.description === "string" ? input.description.trim() : "",
+    genre: typeof input.genre === "string" ? input.genre.trim() : "",
+    duration: input.duration,
+    poster_url: typeof input.poster_url === "string" ? input.poster_url.trim() : "",
+  };
+
+  if (!movie.title || movie.title.length > 120) return { error: "Title is required and must be 120 characters or fewer." };
+  if (!movie.description || movie.description.length > 1000) return { error: "Description is required and must be 1000 characters or fewer." };
+  if (!movie.genre || movie.genre.length > 50) return { error: "Genre is required and must be 50 characters or fewer." };
+  if (!Number.isInteger(movie.duration) || movie.duration < 1 || movie.duration > 600) {
+    return { error: "Duration must be a whole number between 1 and 600 minutes." };
+  }
+  if (!movie.poster_url || movie.poster_url.length > 2000) {
+    return { error: "A poster URL of 2000 characters or fewer is required." };
+  }
+
+  try {
+    const url = new URL(movie.poster_url);
+    if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("Unsupported poster URL protocol.");
+  } catch {
+    return { error: "Poster URL must be a valid HTTP or HTTPS URL." };
+  }
+
+  return { movie };
+}
+
+function validateShow(input) {
+  const movieId = parseId(input.movie_id);
+  const ticketPrice = input.ticket_price;
+  const showTime = typeof input.show_time === "string" ? input.show_time.trim() : "";
+
+  if (!movieId) return { error: "Select a valid movie." };
+  if (!showTime || showTime.length > 64 || !Number.isFinite(Date.parse(showTime))) {
+    return { error: "Enter a valid show date and time." };
+  }
+  if (!Number.isFinite(ticketPrice) || ticketPrice <= 0 || ticketPrice > 10000) {
+    return { error: "Ticket price must be greater than 0 and no more than 10000." };
+  }
+
+  return { show: { movie_id: movieId, show_time: new Date(showTime).toISOString(), ticket_price: ticketPrice } };
+}
+
+const adminShowsSelect = `
+  SELECT s.id, s.movie_id, s.show_time, s.ticket_price, m.title AS movie_title,
+         COUNT(bs.id) AS booked_seats, 40 - COUNT(bs.id) AS available_seats
+  FROM shows s
+  JOIN movies m ON m.id = s.movie_id
+  LEFT JOIN booked_seats bs ON bs.show_id = s.id
+`;
+const adminShowsQuery = `${adminShowsSelect} GROUP BY s.id ORDER BY s.show_time`;
+
+function getAdminShow(showId) {
+  return db.prepare(`${adminShowsSelect} WHERE s.id = ? GROUP BY s.id`).get(showId);
+}
+
+app.get("/api/admin/dashboard", (req, res) => {
+  const totals = db.prepare(`
+    SELECT
+      (SELECT COUNT(*) FROM movies) AS total_movies,
+      (SELECT COUNT(*) FROM shows) AS total_shows,
+      (SELECT COUNT(*) FROM bookings) AS total_bookings,
+      (SELECT COALESCE(SUM(total_amount), 0) FROM bookings) AS total_revenue,
+      (SELECT COUNT(*) FROM booked_seats) AS booked_seats,
+      (SELECT COUNT(*) FROM shows) * 40 - (SELECT COUNT(*) FROM booked_seats) AS available_seats
+  `).get();
+  const shows = db.prepare(adminShowsQuery).all();
+  res.json({ ...totals, shows });
+});
+
+app.get("/api/admin/movies", (req, res) => {
+  const movies = db.prepare(`
+    SELECT m.*, COUNT(s.id) AS show_count
+    FROM movies m LEFT JOIN shows s ON s.movie_id = m.id
+    GROUP BY m.id
+    ORDER BY m.title
+  `).all();
+  res.json(movies);
+});
+
+app.post("/api/admin/movies", (req, res) => {
+  const result = validateMovie(req.body || {});
+  if (result.error) return res.status(400).json({ error: result.error });
+
+  const { lastInsertRowid } = db.prepare(`
+    INSERT INTO movies (title, description, genre, duration, poster_url)
+    VALUES (@title, @description, @genre, @duration, @poster_url)
+  `).run(result.movie);
+  res.status(201).json(db.prepare("SELECT * FROM movies WHERE id = ?").get(lastInsertRowid));
+});
+
+app.put("/api/admin/movies/:id", (req, res) => {
+  const id = parseId(req.params.id);
+  if (!id) return res.status(400).json({ error: "Movie ID must be a positive integer." });
+  if (!db.prepare("SELECT id FROM movies WHERE id = ?").get(id)) {
+    return res.status(404).json({ error: "Movie not found." });
+  }
+  const result = validateMovie(req.body || {});
+  if (result.error) return res.status(400).json({ error: result.error });
+
+  db.prepare(`
+    UPDATE movies
+    SET title = @title, description = @description, genre = @genre,
+        duration = @duration, poster_url = @poster_url
+    WHERE id = @id
+  `).run({ ...result.movie, id });
+  res.json(db.prepare("SELECT * FROM movies WHERE id = ?").get(id));
+});
+
+app.delete("/api/admin/movies/:id", (req, res) => {
+  const id = parseId(req.params.id);
+  if (!id) return res.status(400).json({ error: "Movie ID must be a positive integer." });
+  if (!db.prepare("SELECT id FROM movies WHERE id = ?").get(id)) {
+    return res.status(404).json({ error: "Movie not found." });
+  }
+
+  const existingBookings = db.prepare(`
+    SELECT COUNT(b.id) AS count
+    FROM bookings b JOIN shows s ON s.id = b.show_id
+    WHERE s.movie_id = ?
+  `).get(id).count;
+  if (existingBookings) {
+    return res.status(409).json({ error: "This movie has customer bookings and cannot be deleted." });
+  }
+
+  db.prepare("DELETE FROM movies WHERE id = ?").run(id);
+  res.status(204).end();
+});
+
+app.get("/api/admin/shows", (req, res) => {
+  res.json(db.prepare(adminShowsQuery).all());
+});
+
+app.post("/api/admin/shows", (req, res) => {
+  const result = validateShow(req.body || {});
+  if (result.error) return res.status(400).json({ error: result.error });
+  if (!db.prepare("SELECT id FROM movies WHERE id = ?").get(result.show.movie_id)) {
+    return res.status(404).json({ error: "Movie not found." });
+  }
+
+  const { lastInsertRowid } = db.prepare(`
+    INSERT INTO shows (movie_id, show_time, ticket_price)
+    VALUES (@movie_id, @show_time, @ticket_price)
+  `).run(result.show);
+  res.status(201).json(getAdminShow(Number(lastInsertRowid)));
+});
+
+app.put("/api/admin/shows/:id", (req, res) => {
+  const id = parseId(req.params.id);
+  if (!id) return res.status(400).json({ error: "Show ID must be a positive integer." });
+  if (!db.prepare("SELECT id FROM shows WHERE id = ?").get(id)) {
+    return res.status(404).json({ error: "Show not found." });
+  }
+  if (db.prepare("SELECT COUNT(*) AS count FROM bookings WHERE show_id = ?").get(id).count) {
+    return res.status(409).json({ error: "This show has customer bookings and cannot be edited." });
+  }
+  const result = validateShow(req.body || {});
+  if (result.error) return res.status(400).json({ error: result.error });
+  if (!db.prepare("SELECT id FROM movies WHERE id = ?").get(result.show.movie_id)) {
+    return res.status(404).json({ error: "Movie not found." });
+  }
+
+  db.prepare(`
+    UPDATE shows SET movie_id = @movie_id, show_time = @show_time, ticket_price = @ticket_price
+    WHERE id = @id
+  `).run({ ...result.show, id });
+  res.json(getAdminShow(id));
+});
+
+app.delete("/api/admin/shows/:id", (req, res) => {
+  const id = parseId(req.params.id);
+  if (!id) return res.status(400).json({ error: "Show ID must be a positive integer." });
+  if (!db.prepare("SELECT id FROM shows WHERE id = ?").get(id)) {
+    return res.status(404).json({ error: "Show not found." });
+  }
+  if (db.prepare("SELECT COUNT(*) AS count FROM bookings WHERE show_id = ?").get(id).count) {
+    return res.status(409).json({ error: "This show has customer bookings and cannot be deleted." });
+  }
+
+  db.prepare("DELETE FROM shows WHERE id = ?").run(id);
+  res.status(204).end();
+});
+
+app.get("/api/admin/bookings", (req, res) => {
+  const bookings = db.prepare(`
+    SELECT b.id, b.customer_name, b.customer_email, b.total_amount, b.created_at,
+           s.show_time, m.title AS movie_title,
+           GROUP_CONCAT(bs.seat_number, ',') AS seats
+    FROM bookings b
+    JOIN shows s ON s.id = b.show_id
+    JOIN movies m ON m.id = s.movie_id
+    JOIN booked_seats bs ON bs.booking_id = b.id
+    GROUP BY b.id
+    ORDER BY b.created_at DESC
+  `).all().map((booking) => ({
+    ...booking,
+    seats: booking.seats.split(",").map(Number).sort((a, b) => a - b),
+  }));
   res.json(bookings);
 });
 

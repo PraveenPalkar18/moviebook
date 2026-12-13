@@ -31,3 +31,36 @@ export const createBooking = (booking) =>
   request("/bookings", { method: "POST", body: JSON.stringify(booking) });
 export const getBookings = (email) =>
   request(`/bookings?email=${encodeURIComponent(email)}`);
+
+export const loginAdmin = (credentials) =>
+  request("/admin/login", { method: "POST", body: JSON.stringify(credentials) });
+
+async function adminRequest(path, options = {}) {
+  const token = sessionStorage.getItem("adminToken");
+  try {
+    return await request(`/admin${path}`, {
+      ...options,
+      headers: { ...options.headers, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    });
+  } catch (error) {
+    if (error.status === 401) sessionStorage.removeItem("adminToken");
+    throw error;
+  }
+}
+
+export const getAdminDashboard = () => adminRequest("/dashboard");
+export const getAdminMovies = () => adminRequest("/movies");
+export const saveAdminMovie = (movie, id) =>
+  adminRequest(id ? `/movies/${id}` : "/movies", {
+    method: id ? "PUT" : "POST",
+    body: JSON.stringify(movie),
+  });
+export const deleteAdminMovie = (id) => adminRequest(`/movies/${id}`, { method: "DELETE" });
+export const getAdminShows = () => adminRequest("/shows");
+export const saveAdminShow = (show, id) =>
+  adminRequest(id ? `/shows/${id}` : "/shows", {
+    method: id ? "PUT" : "POST",
+    body: JSON.stringify(show),
+  });
+export const deleteAdminShow = (id) => adminRequest(`/shows/${id}`, { method: "DELETE" });
+export const getAdminBookings = () => adminRequest("/bookings");

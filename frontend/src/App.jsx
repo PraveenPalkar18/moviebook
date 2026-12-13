@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Link, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { getBookings, getMovie, getMovies, getSeats, getShows, createBooking } from "./api";
+import AdminPage from "./AdminPage.jsx";
 
 function useLoad(loader, dependencies) {
   const [state, setState] = useState({ loading: true, error: "", data: null });
@@ -22,8 +23,9 @@ function Header() {
     <header className="site-header">
       <nav className="container navbar navbar-expand navbar-dark px-0">
         <Link className="navbar-brand fw-bold" to="/">movie<span>book</span></Link>
-        <div className="ms-auto">
+        <div className="ms-auto d-flex gap-3">
           <Link className="nav-link" to="/bookings">My bookings</Link>
+          <Link className="nav-link" to="/admin">Admin</Link>
         </div>
       </nav>
     </header>
@@ -311,6 +313,7 @@ export default function App() {
         <Route path="/shows/:id" element={<SeatPage />} />
         <Route path="/confirmation/:id" element={<ConfirmationPage />} />
         <Route path="/bookings" element={<BookingsPage />} />
+        <Route path="/admin/*" element={<AdminPage />} />
         <Route path="*" element={<main className="container py-5"><h1 className="h3">Page not found</h1><Link to="/">Back to movies</Link></main>} />
       </Routes>
       <footer className="site-footer">MovieBook · Your seat is waiting.</footer>
