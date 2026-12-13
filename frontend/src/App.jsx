@@ -12,6 +12,7 @@ import {
   getShows,
 } from "./api";
 import AdminPage from "./AdminPage.jsx";
+import { QRCodeSVG } from "qrcode.react";
 
 function useLoad(loader, dependencies) {
   const [state, setState] = useState({ loading: true, error: "", data: null });
@@ -471,10 +472,59 @@ function ConfirmationPage() {
           </>}
         </div>
         {!booking && <p className="small text-secondary mt-3">Keep your booking ID for your records.</p>}
+        {booking?.status === "CONFIRMED" && <TicketPass booking={booking} />}
         <Link to="/bookings" className="btn btn-primary w-100 mt-4">View my bookings</Link>
         <Link to="/" className="btn btn-link mt-2">Back to movies</Link>
       </div>
     </main>
+  );
+}
+
+function TicketPass({ booking }) {
+  const qrRef = React.useRef(null);
+  const [downloadError, setDownloadError] = useState("");
+
+  function downloadTicket() {
+    const qrSvg = qrRef.current?.querySelector("svg");
+    if (!qrSvg) {
+      setDownloadError("The QR code is not ready yet. Please try again.");
+      return;
+    }
+
+    const qrMarkup = new XMLSerializer().serializeToString(qrSvg).replace(
+      "<svg ",
+      '<svg x="540" y="58" ',
+    );
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="740" height="280" viewBox="0 0 740 280">
+      <rect width="740" height="280" rx="20" fill="#ffffff" stroke="#dbe2ea" stroke-width="2"/>
+      <text x="32" y="45" fill="#2563eb" font-family="Arial, sans-serif" font-size="15" font-weight="700">MOVIEBOOK TICKET</text>
+      <text x="32" y="88" fill="#172033" font-family="Arial, sans-serif" font-size="26" font-weight="700" textLength="470" lengthAdjust="spacingAndGlyphs">${escapeXml(booking.movie_title)}</text>
+      <text x="32" y="126" fill="#475569" font-family="Arial, sans-serif" font-size="17">Booking #${booking.id}</text>
+      <text x="32" y="160" fill="#475569" font-family="Arial, sans-serif" font-size="17">${escapeXml(`${formatDate(booking.show_time)} · ${formatTime(booking.show_time)}`)}</text>
+      <text x="32" y="194" fill="#475569" font-family="Arial, sans-serif" font-size="17">Seats: ${escapeXml(booking.seats.join(", "))}</text>
+      <text x="32" y="228" fill="#475569" font-family="Arial, sans-serif" font-size="17">Total: $${Number(booking.total_amount).toFixed(2)}</text>
+      ${qrMarkup}
+    </svg>`;
+    const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `moviebook-ticket-${booking.id}.svg`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setDownloadError("");
+  }
+
+  return (
+    <div className="ticket-pass">
+      <div className="ticket-qr" ref={qrRef} data-qr-value={`MOVIEBOOK:${booking.id}`}>
+        <QRCodeSVG value={`MOVIEBOOK:${booking.id}`} size={144} level="M" includeMargin />
+      </div>
+      <p className="small text-secondary mb-2">Show this QR code at the theatre. It contains only your booking ID.</p>
+      <button className="btn btn-outline-primary btn-sm" type="button" onClick={downloadTicket}>Download ticket</button>
+      {downloadError && <p className="small text-danger mt-2 mb-0" role="alert">{downloadError}</p>}
+    </div>
   );
 }
 
@@ -512,13 +562,18 @@ function BookingsPage() {
         <div className="booking-list mt-4">
           {searchState.data.map((booking) => (
             <article className="booking-history-card" key={booking.id}>
-              <div>
+              <div className="booking-history-details">
                 <p className="eyebrow mb-1">BOOKING #{booking.id}</p>
                 <h2 className="h5 fw-bold mb-1">{booking.movie_title}</h2>
                 <p className="text-secondary small mb-1">{formatDate(booking.show_time)} · {formatTime(booking.show_time)}</p>
                 <p className="small mb-0">Seats: {booking.seats.join(", ")}</p>
               </div>
-              <strong>${Number(booking.total_amount).toFixed(2)}</strong>
+              <div className="booking-history-ticket">
+                <strong>${Number(booking.total_amount).toFixed(2)}</strong>
+                {booking.status === "CONFIRMED"
+                  ? <TicketPass booking={booking} />
+                  : <span className="small text-danger">Cancelled tickets are not valid.</span>}
+              </div>
             </article>
           ))}
         </div>
@@ -537,6 +592,16 @@ function formatTime(value) {
 
 function formatReviewDate(value) {
   return new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+function escapeXml(value) {
+  return String(value).replace(/[<>&'"]/g, (character) => ({
+    "<": "&lt;",
+    ">": "&gt;",
+    "&": "&amp;",
+    "'": "&apos;",
+    "\"": "&quot;",
+  })[character]);
 }
 
 export default function App() {

@@ -53,6 +53,12 @@ Customers can submit one 1-to-5-star rating and a review of up to 500 characters
 
 The admin dashboard includes a Reviews section for removing inappropriate reviews. The database adds a booking status column to existing databases (existing bookings are marked `CONFIRMED`) and creates a reviews table with a unique booking constraint. Since this MVP has no customer accounts, booking email plus booking ID is used to verify review eligibility.
 
+## Recommendations and tickets
+
+The home page shows popular picks for new customers. Enter a booking email to personalize suggestions from confirmed booking genres, previously booked movies, movie review ratings, and booking popularity. A successful booking remembers its email for the current browser session, so recommendations refresh when the customer returns home. This is a local content-based scoring algorithm; it does not call an AI service.
+
+Every confirmed booking gets a QR code containing only `MOVIEBOOK:<booking-id>`. Customers can display the code on the confirmation page and in booking history, and download a ticket as an SVG. Admins can verify a QR code or booking ID from the protected **Verify ticket** section. Only confirmed bookings are accepted; unknown and cancelled tickets are rejected.
+
 ## REST endpoints
 
 | Method | Endpoint | Purpose |
@@ -61,6 +67,7 @@ The admin dashboard includes a Reviews section for removing inappropriate review
 | GET | `/api/movies/:id` | Get a movie |
 | GET | `/api/movies/:id/reviews` | Get movie reviews, average rating and rating distribution |
 | GET | `/api/movies/:id/shows` | List its shows |
+| GET | `/api/recommendations?email=...` | Get personalized or popular recommendations; email is optional |
 | GET | `/api/shows/:id/seats` | Get show details and booked seats |
 | POST | `/api/bookings` | Create a booking |
 | GET | `/api/bookings?email=...` | Search bookings by customer email |
@@ -80,6 +87,7 @@ Except for `POST /api/admin/login`, admin endpoints require the bearer token ret
 | PUT, DELETE | `/api/admin/shows/:id` | Update or delete a show |
 | GET | `/api/admin/bookings` | View customer bookings and seats |
 | GET, DELETE | `/api/admin/reviews` | List or remove customer reviews |
+| POST | `/api/admin/tickets/verify` | Verify a booking ID or QR value such as `MOVIEBOOK:12` |
 
 Movies and shows with existing bookings cannot be deleted, and booked shows cannot be edited. These safeguards preserve customer booking history.
 

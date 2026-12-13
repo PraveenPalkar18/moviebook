@@ -11,6 +11,7 @@ import {
   loginAdmin,
   saveAdminMovie,
   saveAdminShow,
+  verifyAdminTicket,
 } from "./api";
 
 const sections = [
@@ -19,6 +20,7 @@ const sections = [
   { id: "shows", label: "Shows" },
   { id: "bookings", label: "Bookings" },
   { id: "reviews", label: "Reviews" },
+  { id: "verification", label: "Verify ticket" },
 ];
 
 function localDateTime(value) {
@@ -220,6 +222,7 @@ function AdminPage() {
       shows: getAdminShows,
       bookings: getAdminBookings,
       reviews: getAdminReviews,
+      verification: () => Promise.resolve([]),
     };
 
     setLoading(true);
@@ -396,6 +399,9 @@ function AdminPage() {
       {!loading && !loadError && activeSection === "reviews" && Array.isArray(data) && (
         <ReviewsTable reviews={data} onRemove={removeReview} />
       )}
+      {!loading && !loadError && activeSection === "verification" && (
+        <TicketVerification />
+      )}
     </main>
   );
 }
@@ -421,6 +427,51 @@ function Overview({ dashboard }) {
       </div>
       <h2 className="h4 fw-bold mt-5 mb-3">Seat availability by show</h2>
       <ShowTable shows={dashboard.shows} />
+    </section>
+  );
+}
+
+function TicketVerification() {
+  const [qrCode, setQrCode] = useState("");
+  const [ticket, setTicket] = useState(null);
+  const [error, setError] = useState("");
+  const [verifying, setVerifying] = useState(false);
+
+  async function submit(event) {
+    event.preventDefault();
+    setTicket(null);
+    setError("");
+    setVerifying(true);
+    try {
+      const result = await verifyAdminTicket(qrCode);
+      setTicket(result.booking);
+    } catch (verifyError) {
+      setError(verifyError.message);
+    } finally {
+      setVerifying(false);
+    }
+  }
+
+  return (
+    <section className="ticket-verification mt-4">
+      <h2 className="h4 fw-bold mb-1">Verify a ticket</h2>
+      <p className="text-secondary">Scan or paste the ticket QR text (MOVIEBOOK:booking-id), or enter a booking ID.</p>
+      <form className="ticket-verification-form" onSubmit={submit}>
+        <label className="form-label" htmlFor="ticket-code">Ticket QR code or booking ID</label>
+        <div className="input-group">
+          <input id="ticket-code" className="form-control" value={qrCode} onChange={(event) => setQrCode(event.target.value)} maxLength="80" required />
+          <button className="btn btn-primary" type="submit" disabled={verifying}>{verifying ? "Checking…" : "Verify ticket"}</button>
+        </div>
+      </form>
+      {error && <div className="alert alert-danger mt-3" role="alert">{error}</div>}
+      {ticket && (
+        <div className="alert alert-success mt-3" role="status">
+          <strong>Valid ticket</strong>
+          <div>{ticket.movie_title} · {displayDate(ticket.show_time)}</div>
+          <div>Booking #{ticket.id} · Seats: {ticket.seats.join(", ") || "None"}</div>
+          <div>Total: {formatCurrency(ticket.total_amount)}</div>
+        </div>
+      )}
     </section>
   );
 }

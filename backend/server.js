@@ -326,7 +326,7 @@ app.post("/api/bookings", (req, res) => {
 
     const bookingId = createBooking();
     const booking = db.prepare(`
-      SELECT b.id, b.show_id, b.customer_name, b.customer_email, b.total_amount, b.created_at,
+      SELECT b.id, b.show_id, b.customer_name, b.customer_email, b.total_amount, b.status, b.created_at,
              s.show_time, s.ticket_price, m.title AS movie_title
       FROM bookings b
       JOIN shows s ON s.id = b.show_id
@@ -351,7 +351,7 @@ app.get("/api/bookings", (req, res) => {
   }
 
   const bookings = db.prepare(`
-    SELECT b.id, b.total_amount, b.created_at, s.show_time, m.title AS movie_title,
+    SELECT b.id, b.total_amount, b.status, b.created_at, s.show_time, m.title AS movie_title,
            GROUP_CONCAT(bs.seat_number, ',') AS seats
     FROM bookings b
     JOIN shows s ON s.id = b.show_id
@@ -649,6 +649,30 @@ app.delete("/api/admin/reviews/:id", (req, res) => {
   const result = db.prepare("DELETE FROM reviews WHERE id = ?").run(id);
   if (!result.changes) return res.status(404).json({ error: "Review not found." });
   res.status(204).end();
+});
+
+app.post("/api/admin/tickets/verify", (req, res) => {
+  const rawCode = typeof req.body?.qrCode === "string" ? req.body.qrCode.trim() : "";
+  const match = rawCode.match(/^MOVIEBOOK:(\d+)$/i);
+  const bookingId = parseId(match ? match[1] : rawCode);
+  if (!bookingId) return res.status(400).json({ error: "Enter a valid MovieBook QR code or booking ID." });
+
+  const booking = db.prepare(`
+    SELECT b.id, b.status, b.total_amount, s.show_time, m.title AS movie_title
+    FROM bookings b
+    JOIN shows s ON s.id = b.show_id
+    JOIN movies m ON m.id = s.movie_id
+    WHERE b.id = ?
+  `).get(bookingId);
+  if (!booking) return res.status(404).json({ error: "Ticket not found." });
+  if (booking.status !== "CONFIRMED") {
+    return res.status(409).json({ error: "This ticket is cancelled and is not valid." });
+  }
+
+  const seats = db.prepare(`
+    SELECT seat_number FROM booked_seats WHERE booking_id = ? ORDER BY seat_number
+  `).all(bookingId).map((row) => row.seat_number);
+  res.json({ valid: true, booking: { ...booking, seats } });
 });
 
 app.use((error, req, res, next) => {

@@ -71,3 +71,5 @@ export const deleteAdminShow = (id) => adminRequest(`/shows/${id}`, { method: "D
 export const getAdminBookings = () => adminRequest("/bookings");
 export const getAdminReviews = () => adminRequest("/reviews");
 export const deleteAdminReview = (id) => adminRequest(`/reviews/${id}`, { method: "DELETE" });
+export const verifyAdminTicket = (qrCode) =>
+  adminRequest("/tickets/verify", { method: "POST", body: JSON.stringify({ qrCode }) });

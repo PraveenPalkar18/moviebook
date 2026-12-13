@@ -65,6 +65,15 @@ a { text-decoration: none; }
 .booking-list { display: grid; max-width: 760px; gap: .8rem; }
 .booking-history-card { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 1.2rem; border: 1px solid #e7eaf0; border-radius: 12px; background: #fff; }
 .booking-history-card > strong { white-space: nowrap; }
+.booking-history-details { min-width: 0; }
+.booking-history-ticket { display: flex; flex-direction: column; align-items: flex-end; gap: .65rem; }
+.ticket-pass { display: flex; align-items: center; gap: .8rem; }
+.ticket-qr { flex: 0 0 auto; padding: .35rem; border: 1px solid #e7eaf0; border-radius: 8px; background: #fff; line-height: 0; }
+.ticket-qr svg { display: block; width: 112px; height: 112px; }
+.confirmation-card .ticket-pass { justify-content: center; flex-wrap: wrap; margin-top: 1.25rem; text-align: left; }
+.confirmation-card .ticket-qr svg { width: 144px; height: 144px; }
+.ticket-verification { max-width: 700px; }
+.ticket-verification-form { padding: 1.25rem; border: 1px solid #e7eaf0; border-radius: 12px; background: #fff; }
 .movie-reviews { max-width: 900px; }
 .review-section-heading, .review-card-heading, .reviews-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
 .review-average { white-space: nowrap; }
