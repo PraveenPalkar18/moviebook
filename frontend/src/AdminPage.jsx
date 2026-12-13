@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import {
   deleteAdminMovie,
+  deleteAdminReview,
   deleteAdminShow,
   getAdminBookings,
   getAdminDashboard,
   getAdminMovies,
+  getAdminReviews,
   getAdminShows,
   loginAdmin,
   saveAdminMovie,
@@ -16,6 +18,7 @@ const sections = [
   { id: "movies", label: "Movies" },
   { id: "shows", label: "Shows" },
   { id: "bookings", label: "Bookings" },
+  { id: "reviews", label: "Reviews" },
 ];
 
 function localDateTime(value) {
@@ -216,6 +219,7 @@ function AdminPage() {
       movies: getAdminMovies,
       shows: getAdminShows,
       bookings: getAdminBookings,
+      reviews: getAdminReviews,
     };
 
     setLoading(true);
@@ -301,6 +305,18 @@ function AdminPage() {
     }
   }
 
+  async function removeReview(review) {
+    if (!window.confirm(`Remove this ${review.rating}-star review of "${review.movie_title}"?`)) return;
+    setActionError("");
+    try {
+      await deleteAdminReview(review.id);
+      setNotice("Review removed.");
+      setRefresh((value) => value + 1);
+    } catch (error) {
+      setActionError(error.message);
+    }
+  }
+
   function selectSection(section) {
     setActiveSection(section);
     setData(null);
@@ -376,6 +392,9 @@ function AdminPage() {
       )}
       {!loading && !loadError && activeSection === "bookings" && Array.isArray(data) && (
         <BookingsTable bookings={data} />
+      )}
+      {!loading && !loadError && activeSection === "reviews" && Array.isArray(data) && (
+        <ReviewsTable reviews={data} onRemove={removeReview} />
       )}
     </main>
   );
@@ -486,6 +505,34 @@ function BookingsTable({ bookings }) {
                   <td><strong>{booking.customer_name}</strong><small className="d-block text-secondary">{booking.customer_email}</small></td>
                   <td>{booking.movie_title}</td><td>{displayDate(booking.show_time)}</td>
                   <td>{booking.seats.join(", ")}</td><td>{formatCurrency(booking.total_amount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ReviewsTable({ reviews, onRemove }) {
+  return (
+    <section className="mt-4">
+      <h2 className="h4 fw-bold mb-1">Movie reviews</h2>
+      <p className="text-secondary">Remove reviews that do not meet community standards.</p>
+      {!reviews.length ? <p className="text-secondary mt-4">No reviews have been submitted.</p> : (
+        <div className="table-responsive admin-table-wrap mt-4">
+          <table className="table align-middle mb-0">
+            <thead><tr><th>Movie</th><th>Customer</th><th>Rating</th><th>Review</th><th>Date</th><th>Actions</th></tr></thead>
+            <tbody>
+              {reviews.map((review) => (
+                <tr key={review.id}>
+                  <td className="fw-semibold">{review.movie_title}</td>
+                  <td>{review.customer_name}</td>
+                  <td><span className="review-card-rating" aria-label={`${review.rating} out of 5 stars`}>★ {review.rating}/5</span></td>
+                  <td><div className="admin-review-text">{review.review_text}</div></td>
+                  <td>{displayDate(review.created_at)}</td>
+                  <td><button className="btn btn-sm btn-outline-danger" type="button" onClick={() => onRemove(review)}>Remove</button></td>
                 </tr>
               ))}
             </tbody>

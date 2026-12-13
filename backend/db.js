@@ -31,6 +31,7 @@ db.exec(`
     customer_name TEXT NOT NULL,
     customer_email TEXT NOT NULL,
     total_amount REAL NOT NULL CHECK (total_amount >= 0),
+    status TEXT NOT NULL DEFAULT 'CONFIRMED' CHECK (status IN ('CONFIRMED', 'CANCELLED')),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
 
@@ -40,6 +41,21 @@ db.exec(`
     show_id INTEGER NOT NULL REFERENCES shows(id),
     seat_number INTEGER NOT NULL CHECK (seat_number BETWEEN 1 AND 40),
     UNIQUE (show_id, seat_number)
+  );
+`);
+
+const bookingColumns = db.pragma("table_info(bookings)").map((column) => column.name);
+if (!bookingColumns.includes("status")) {
+  db.exec("ALTER TABLE bookings ADD COLUMN status TEXT NOT NULL DEFAULT 'CONFIRMED' CHECK (status IN ('CONFIRMED', 'CANCELLED'))");
+}
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS reviews (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    booking_id INTEGER NOT NULL UNIQUE REFERENCES bookings(id) ON DELETE CASCADE,
+    rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+    review_text TEXT NOT NULL CHECK (length(trim(review_text)) BETWEEN 1 AND 500),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
 `);
 
