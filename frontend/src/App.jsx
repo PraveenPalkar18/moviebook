@@ -3,6 +3,8 @@ import { Link, Route, Routes, useLocation, useNavigate, useParams } from "react-
 import {
   createBooking,
   createMovieReview,
+  addWatchlistMovie,
+  getWatchlist,
   getBookings,
   getMovie,
   getMovieReviews,
@@ -10,6 +12,8 @@ import {
   getRecommendations,
   getSeats,
   getShows,
+  removeWatchlistMovie,
+  validateCoupon,
 } from "./api";
 import AdminPage from "./AdminPage.jsx";
 import { QRCodeSVG } from "qrcode.react";
@@ -36,6 +40,7 @@ function Header() {
         <Link className="navbar-brand fw-bold" to="/">movie<span>book</span></Link>
         <div className="ms-auto d-flex gap-3">
           <Link className="nav-link" to="/bookings">My bookings</Link>
+          <Link className="nav-link" to="/watchlist">Watchlist</Link>
           <Link className="nav-link" to="/admin">Admin</Link>
         </div>
       </nav>
@@ -110,7 +115,7 @@ function HomePage() {
         <Status loading={recommendationsState.loading} error={recommendationsState.error} />
         {recommendationsState.data && (
           recommendationsState.data.recommendations.length
-            ? <MovieGrid movies={recommendationsState.data.recommendations} showReason />
+            ? <MovieGrid movies={recommendationsState.data.recommendations} showReason customerEmail={recommendationEmail} />
             : <p className="text-secondary mt-3">You’ve explored every movie currently available.</p>
         )}
       </section>
@@ -120,20 +125,79 @@ function HomePage() {
         </div>
         <Status loading={loading} error={error} />
         {!loading && !error && (
-          <MovieGrid movies={movies} />
+          <MovieGrid movies={movies} customerEmail={recommendationEmail} />
         )}
       </main>
     </>
   );
 }
 
-function MovieGrid({ movies, showReason = false }) {
+function MovieGrid({ movies, showReason = false, customerEmail = sessionStorage.getItem("moviebookCustomerEmail") || "", onFavoriteChange }) {
+  const navigate = useNavigate();
+  const [favorites, setFavorites] = useState([]);
+  const [favoriteError, setFavoriteError] = useState("");
+  const [updatingFavorite, setUpdatingFavorite] = useState(null);
+  const [favoritesLoading, setFavoritesLoading] = useState(Boolean(customerEmail));
+
+  React.useEffect(() => {
+    let active = true;
+    setFavoriteError("");
+    if (!customerEmail) {
+      setFavorites([]);
+      setFavoritesLoading(false);
+      return () => { active = false; };
+    }
+
+    setFavoritesLoading(true);
+    getWatchlist(customerEmail)
+      .then((movies) => active && setFavorites(movies.map((movie) => movie.id)))
+      .catch((error) => active && setFavoriteError(error.message))
+      .finally(() => active && setFavoritesLoading(false));
+    return () => { active = false; };
+  }, [customerEmail]);
+
+  async function toggleFavorite(movieId) {
+    setFavoriteError("");
+    if (!customerEmail) {
+      navigate("/watchlist");
+      return;
+    }
+    setUpdatingFavorite(movieId);
+    try {
+      if (favorites.includes(movieId)) {
+        await removeWatchlistMovie(customerEmail, movieId);
+        setFavorites((current) => current.filter((id) => id !== movieId));
+      } else {
+        await addWatchlistMovie(customerEmail, movieId);
+        setFavorites((current) => current.includes(movieId) ? current : [...current, movieId]);
+      }
+      onFavoriteChange?.();
+    } catch (error) {
+      setFavoriteError(error.message);
+    } finally {
+      setUpdatingFavorite(null);
+    }
+  }
+
   return (
-    <div className="row g-4 mt-1">
+    <>
+      {favoriteError && <div className="alert alert-danger mt-3" role="alert">{favoriteError}</div>}
+      <div className="row g-4 mt-1">
       {movies.map((movie) => (
         <div className="col-12 col-sm-6 col-lg-4 col-xl-3" key={movie.id}>
           <article className="movie-card h-100">
-            <img className="movie-poster" src={movie.poster_url} alt={`${movie.title} poster`} />
+            <div className="movie-poster-wrap">
+              <img className="movie-poster" src={movie.poster_url} alt={`${movie.title} poster`} />
+              <button
+                className={`favorite-button ${favorites.includes(movie.id) ? "active" : ""}`}
+                type="button"
+                aria-label={favorites.includes(movie.id) ? `Remove ${movie.title} from favourites` : `Add ${movie.title} to favourites`}
+                aria-pressed={favorites.includes(movie.id)}
+                title={customerEmail ? undefined : "Enter your email on the Watchlist page to save favourites"}
+                disabled={favoritesLoading || updatingFavorite === movie.id}
+                onClick={() => toggleFavorite(movie.id)}
+              >{favorites.includes(movie.id) ? "♥" : "♡"}</button>
+            </div>
             <div className="p-3">
               <div className="d-flex justify-content-between align-items-start gap-2">
                 <h3 className="h5 fw-bold mb-1">{movie.title}</h3>
@@ -152,7 +216,49 @@ function MovieGrid({ movies, showReason = false }) {
           </article>
         </div>
       ))}
-    </div>
+      </div>
+    </>
+  );
+}
+
+function WatchlistPage() {
+  const [email, setEmail] = useState(() => sessionStorage.getItem("moviebookCustomerEmail") || "");
+  const [emailInput, setEmailInput] = useState(email);
+  const [refresh, setRefresh] = useState(0);
+  const watchlistState = useLoad(
+    () => email ? getWatchlist(email) : Promise.resolve([]),
+    [email, refresh],
+  );
+
+  function viewWatchlist(event) {
+    event.preventDefault();
+    const normalizedEmail = emailInput.trim().toLowerCase();
+    sessionStorage.setItem("moviebookCustomerEmail", normalizedEmail);
+    setEmail(normalizedEmail);
+  }
+
+  return (
+    <main className="container py-5">
+      <p className="eyebrow mb-1">YOUR MOVIE PICKS</p>
+      <h1 className="h2 fw-bold">My watchlist</h1>
+      <p className="text-secondary">Use your booking email to save and view favourite movies.</p>
+      <form className="booking-search mt-4" onSubmit={viewWatchlist}>
+        <label className="form-label" htmlFor="watchlist-email">Email address</label>
+        <div className="input-group">
+          <input id="watchlist-email" className="form-control" type="email" value={emailInput} onChange={(event) => setEmailInput(event.target.value)} maxLength="254" placeholder="you@example.com" required />
+          <button className="btn btn-primary" type="submit">View watchlist</button>
+        </div>
+      </form>
+      {watchlistState.loading && email && <Status loading />}
+      {watchlistState.error && <Status error={watchlistState.error} />}
+      {!watchlistState.loading && !watchlistState.error && watchlistState.data && (
+        !email
+          ? <div className="alert alert-light border mt-4">Enter your email address to view your saved movies.</div>
+          : watchlistState.data.length
+            ? <MovieGrid movies={watchlistState.data} customerEmail={email} onFavoriteChange={() => setRefresh((current) => current + 1)} />
+            : <div className="alert alert-light border mt-4">Your watchlist is empty. Add movies using the heart icon.</div>
+      )}
+    </main>
   );
 }
 
@@ -352,14 +458,41 @@ function SeatPage() {
   const { loading, error, data } = useLoad(() => getSeats(id), [id, refresh]);
   const [selected, setSelected] = useState([]);
   const [customerName, setCustomerName] = useState("");
-  const [customerEmail, setCustomerEmail] = useState("");
+  const [customerEmail, setCustomerEmail] = useState(
+    () => sessionStorage.getItem("moviebookCustomerEmail") || "",
+  );
+  const [couponInput, setCouponInput] = useState("");
+  const [couponQuote, setCouponQuote] = useState(null);
+  const [couponError, setCouponError] = useState("");
+  const [applyingCoupon, setApplyingCoupon] = useState(false);
   const [bookingError, setBookingError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const originalAmount = data
+    ? Number((selected.length * Number(data.show.ticket_price)).toFixed(2))
+    : 0;
+  const discountAmount = couponQuote?.original_amount === originalAmount ? couponQuote.discount_amount : 0;
+  const finalAmount = Number((originalAmount - discountAmount).toFixed(2));
 
   function toggleSeat(seat) {
     setSelected((current) => current.includes(seat)
       ? current.filter((value) => value !== seat)
       : [...current, seat]);
+    setCouponQuote(null);
+    setCouponError("");
+  }
+
+  async function applyCoupon() {
+    setCouponError("");
+    setCouponQuote(null);
+    setApplyingCoupon(true);
+    try {
+      const quote = await validateCoupon(couponInput, originalAmount);
+      setCouponQuote(quote);
+    } catch (error) {
+      setCouponError(error.message);
+    } finally {
+      setApplyingCoupon(false);
+    }
   }
 
   async function submitBooking(event) {
@@ -372,12 +505,13 @@ function SeatPage() {
         customerName,
         customerEmail,
         seats: selected,
+        ...(couponQuote ? { couponCode: couponQuote.code } : {}),
       });
       sessionStorage.setItem("moviebookCustomerEmail", customerEmail.trim().toLowerCase());
       navigate(`/confirmation/${booking.id}`, { state: { booking } });
     } catch (submitError) {
       setBookingError(submitError.message);
-      if (submitError.status === 409) {
+      if (submitError.status === 409 && submitError.message.includes("selected seats")) {
         setSelected([]);
         setRefresh((current) => current + 1);
       }
@@ -425,9 +559,25 @@ function SeatPage() {
           <div className="booking-form-wrap mx-auto mt-5">
             <div className="d-flex justify-content-between border-bottom pb-3 mb-3">
               <span>{selected.length} seat{selected.length === 1 ? "" : "s"} selected</span>
-              <strong>Total: ${(selected.length * Number(data.show.ticket_price)).toFixed(2)}</strong>
+              <strong>Payable: ${finalAmount.toFixed(2)}</strong>
             </div>
             <form onSubmit={submitBooking}>
+              <div className="coupon-entry mb-3">
+                <label className="form-label" htmlFor="booking-coupon">Coupon code</label>
+                <div className="input-group">
+                  <input id="booking-coupon" className="form-control text-uppercase" value={couponInput} onChange={(event) => { setCouponInput(event.target.value); setCouponQuote(null); setCouponError(""); }} maxLength="32" placeholder="Enter code" />
+                  <button className="btn btn-outline-primary" type="button" onClick={applyCoupon} disabled={!selected.length || applyingCoupon || !couponInput.trim()}>
+                    {applyingCoupon ? "Applying…" : "Apply"}
+                  </button>
+                </div>
+                {couponError && <p className="small text-danger mt-2 mb-0" role="alert">{couponError}</p>}
+                {couponQuote && <p className="small text-success mt-2 mb-0" role="status">{couponQuote.code} applied.</p>}
+              </div>
+              <div className="booking-total-breakdown mb-3" aria-live="polite">
+                <div><span>Original amount</span><strong>${originalAmount.toFixed(2)}</strong></div>
+                <div><span>Discount</span><strong>−${discountAmount.toFixed(2)}</strong></div>
+                <div className="booking-payable"><span>Final payable amount</span><strong>${finalAmount.toFixed(2)}</strong></div>
+              </div>
               <div className="row g-3">
                 <div className="col-md-6">
                   <label className="form-label" htmlFor="customer-name">Your name</label>
@@ -468,7 +618,10 @@ function ConfirmationPage() {
             <p><span>Movie</span><strong>{booking.movie_title}</strong></p>
             <p><span>Showtime</span><strong>{formatDate(booking.show_time)} · {formatTime(booking.show_time)}</strong></p>
             <p><span>Seats</span><strong>{booking.seats.join(", ")}</strong></p>
-            <p className="mb-0"><span>Total</span><strong>${Number(booking.total_amount).toFixed(2)}</strong></p>
+            <p><span>Original amount</span><strong>${Number(booking.original_amount ?? booking.total_amount).toFixed(2)}</strong></p>
+            {booking.coupon_code && <p><span>Coupon</span><strong>{booking.coupon_code}</strong></p>}
+            <p><span>Discount</span><strong>−${Number(booking.discount_amount || 0).toFixed(2)}</strong></p>
+            <p className="mb-0"><span>Final payable amount</span><strong>${Number(booking.final_amount ?? booking.total_amount).toFixed(2)}</strong></p>
           </>}
         </div>
         {!booking && <p className="small text-secondary mt-3">Keep your booking ID for your records.</p>}
@@ -566,10 +719,12 @@ function BookingsPage() {
                 <p className="eyebrow mb-1">BOOKING #{booking.id}</p>
                 <h2 className="h5 fw-bold mb-1">{booking.movie_title}</h2>
                 <p className="text-secondary small mb-1">{formatDate(booking.show_time)} · {formatTime(booking.show_time)}</p>
+                {booking.coupon_code && <p className="small text-success mb-1">{booking.coupon_code} · saved ${Number(booking.discount_amount).toFixed(2)}</p>}
                 <p className="small mb-0">Seats: {booking.seats.join(", ")}</p>
               </div>
               <div className="booking-history-ticket">
-                <strong>${Number(booking.total_amount).toFixed(2)}</strong>
+                {booking.coupon_code && <small className="text-secondary">Was ${Number(booking.original_amount).toFixed(2)}</small>}
+                <strong>${Number(booking.final_amount ?? booking.total_amount).toFixed(2)}</strong>
                 {booking.status === "CONFIRMED"
                   ? <TicketPass booking={booking} />
                   : <span className="small text-danger">Cancelled tickets are not valid.</span>}
@@ -614,6 +769,7 @@ export default function App() {
         <Route path="/shows/:id" element={<SeatPage />} />
         <Route path="/confirmation/:id" element={<ConfirmationPage />} />
         <Route path="/bookings" element={<BookingsPage />} />
+        <Route path="/watchlist" element={<WatchlistPage />} />
         <Route path="/admin/*" element={<AdminPage />} />
         <Route path="*" element={<main className="container py-5"><h1 className="h3">Page not found</h1><Link to="/">Back to movies</Link></main>} />
       </Routes>

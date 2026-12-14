@@ -29,6 +29,15 @@ a { text-decoration: none; }
 .section-heading { display: flex; justify-content: space-between; align-items: end; }
 .movie-card { overflow: hidden; border: 1px solid #e7eaf0; border-radius: 14px; background: #fff; box-shadow: 0 5px 20px #1720330a; }
 .movie-poster { display: block; width: 100%; height: 245px; object-fit: cover; background: #e5e7eb; }
+.movie-poster-wrap { position: relative; }
+.favorite-button { position: absolute; top: .7rem; right: .7rem; display: grid; width: 40px; height: 40px; place-items: center; border: 1px solid #ffffffb3; border-radius: 50%; background: #fff; color: #64748b; font-size: 1.55rem; line-height: 1; box-shadow: 0 2px 8px #17203326; }
+.favorite-button:hover, .favorite-button.active { color: #dc2626; }
+.favorite-button:disabled { cursor: wait; opacity: .7; }
+.booking-total-breakdown { display: grid; gap: .55rem; padding: 1rem; border: 1px solid #e7eaf0; border-radius: 10px; background: #f8fafc; }
+.booking-total-breakdown > div { display: flex; justify-content: space-between; gap: 1rem; }
+.booking-total-breakdown span { color: #64748b; }
+.booking-total-breakdown .booking-payable { padding-top: .6rem; border-top: 1px solid #e2e8f0; color: #172033; font-weight: 700; }
+.booking-total-breakdown .booking-payable span { color: #172033; }
 .genre-badge { background: #eef2ff; color: #3730a3; font-weight: 600; }
 .movie-rating, .review-card-rating { color: #b45309; font-weight: 700; }
 .movie-rating > span, .review-average strong, .review-star-input button { color: #d97706; }

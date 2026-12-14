@@ -51,6 +51,56 @@ if (!bookingColumns.includes("status")) {
 }
 
 db.exec(`
+  CREATE TABLE IF NOT EXISTS coupons (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    discount_type TEXT NOT NULL CHECK (discount_type IN ('PERCENTAGE', 'FIXED')),
+    discount_value REAL NOT NULL CHECK (discount_value > 0),
+    expires_at TEXT,
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS coupon_usages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    coupon_id INTEGER NOT NULL REFERENCES coupons(id) ON DELETE RESTRICT,
+    booking_id INTEGER NOT NULL UNIQUE REFERENCES bookings(id) ON DELETE CASCADE,
+    code TEXT NOT NULL,
+    discount_type TEXT NOT NULL CHECK (discount_type IN ('PERCENTAGE', 'FIXED')),
+    discount_value REAL NOT NULL CHECK (discount_value > 0),
+    original_amount REAL NOT NULL CHECK (original_amount >= 0),
+    discount_amount REAL NOT NULL CHECK (discount_amount >= 0),
+    final_amount REAL NOT NULL CHECK (final_amount >= 0),
+    used_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS watchlist (
+    customer_email TEXT NOT NULL,
+    movie_id INTEGER NOT NULL REFERENCES movies(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (customer_email, movie_id)
+  );
+`);
+
+if (!bookingColumns.includes("original_amount")) {
+  db.exec("ALTER TABLE bookings ADD COLUMN original_amount REAL NOT NULL DEFAULT 0");
+}
+if (!bookingColumns.includes("discount_amount")) {
+  db.exec("ALTER TABLE bookings ADD COLUMN discount_amount REAL NOT NULL DEFAULT 0");
+}
+if (!bookingColumns.includes("final_amount")) {
+  db.exec("ALTER TABLE bookings ADD COLUMN final_amount REAL NOT NULL DEFAULT 0");
+}
+if (!bookingColumns.includes("coupon_id")) {
+  db.exec("ALTER TABLE bookings ADD COLUMN coupon_id INTEGER REFERENCES coupons(id)");
+}
+db.exec(`
+  UPDATE bookings
+  SET original_amount = total_amount, final_amount = total_amount
+  WHERE original_amount = 0 AND final_amount = 0 AND total_amount > 0
+`);
+
+db.exec(`
   CREATE TABLE IF NOT EXISTS reviews (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     booking_id INTEGER NOT NULL UNIQUE REFERENCES bookings(id) ON DELETE CASCADE,
