@@ -3,9 +3,10 @@ const path = require("node:path");
 const Database = require("better-sqlite3");
 
 const dataDirectory = path.join(__dirname, "data");
-fs.mkdirSync(dataDirectory, { recursive: true });
+const databasePath = process.env.MOVIEBOOK_DB_PATH || path.join(dataDirectory, "moviebook.sqlite");
+fs.mkdirSync(path.dirname(databasePath), { recursive: true });
 
-const db = new Database(path.join(dataDirectory, "moviebook.sqlite"));
+const db = new Database(databasePath);
 db.pragma("foreign_keys = ON");
 
 db.exec(`

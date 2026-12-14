@@ -34,6 +34,10 @@ npm run dev
 
 Open the Vite URL shown in the terminal (normally `http://localhost:5173`). The frontend uses `http://localhost:3001/api` by default. To use a different backend URL, define `VITE_API_URL` in a `frontend/.env` file.
 
+## Run backend tests
+
+From the project root, run `npm --prefix backend test`. Tests use an isolated temporary SQLite database and do not modify local movie bookings.
+
 ## Admin access
 
 Set the environment variables in the backend terminal before starting the server. `ADMIN_USERNAME` defaults to `admin`; `ADMIN_PASSWORD` is required to enable login, and there is no default password. If `ADMIN_TOKEN_SECRET` is omitted, the server generates a temporary signing secret on startup, so admin sessions end when the server restarts. Sign in at `/admin`. The API issues an expiring bearer token and protects all admin dashboard and management endpoints. Use HTTPS if exposing the app outside a trusted local network.

@@ -683,6 +683,10 @@ app.use((error, req, res, next) => {
   res.status(500).json({ error: "An unexpected server error occurred." });
 });
 
-app.listen(port, () => {
-  console.log(`MovieBook API is running at http://localhost:${port}`);
-});
+if (require.main === module) {
+  app.listen(port, () => {
+    console.log(`MovieBook API is running at http://localhost:${port}`);
+  });
+}
+
+module.exports = app;
