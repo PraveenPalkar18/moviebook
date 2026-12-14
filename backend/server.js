@@ -261,6 +261,91 @@ app.get("/api/recommendations", (req, res) => {
   });
 });
 
+function validateCustomerEmail(value) {
+  const email = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : "";
+}
+
+app.get("/api/watchlist", (req, res) => {
+  const email = validateCustomerEmail(req.query.email);
+  if (!email) return res.status(400).json({ error: "Enter a valid email address to view your watchlist." });
+
+  const movies = db.prepare(`
+    SELECT ${movieRatingFields}, w.created_at AS added_at
+    FROM watchlist w
+    JOIN movies m ON m.id = w.movie_id
+    WHERE w.customer_email = ?
+    ORDER BY w.created_at DESC, m.title
+  `).all(email);
+  res.json(movies);
+});
+
+app.post("/api/watchlist", (req, res) => {
+  const email = validateCustomerEmail(req.body?.email);
+  const movieId = parseId(req.body?.movieId);
+  if (!email) return res.status(400).json({ error: "Enter a valid email address to save favourites." });
+  if (!movieId) return res.status(400).json({ error: "Select a valid movie." });
+  if (!db.prepare("SELECT id FROM movies WHERE id = ?").get(movieId)) {
+    return res.status(404).json({ error: "Movie not found." });
+  }
+
+  const result = db.prepare(`
+    INSERT OR IGNORE INTO watchlist (customer_email, movie_id) VALUES (?, ?)
+  `).run(email, movieId);
+  res.status(result.changes ? 201 : 200).json({ added: Boolean(result.changes) });
+});
+
+app.delete("/api/watchlist/:movieId", (req, res) => {
+  const email = validateCustomerEmail(req.query.email);
+  const movieId = parseId(req.params.movieId);
+  if (!email) return res.status(400).json({ error: "Enter a valid email address to update your watchlist." });
+  if (!movieId) return res.status(400).json({ error: "Select a valid movie." });
+
+  db.prepare("DELETE FROM watchlist WHERE customer_email = ? AND movie_id = ?").run(email, movieId);
+  res.status(204).end();
+});
+
+function normalizeCouponCode(value) {
+  const code = typeof value === "string" ? value.trim().toUpperCase() : "";
+  return /^[A-Z0-9][A-Z0-9_-]{1,31}$/.test(code) ? code : "";
+}
+
+function getCouponError(coupon) {
+  if (!coupon) return { statusCode: 404, error: "Coupon code was not found." };
+  if (!coupon.is_active) return { statusCode: 409, error: "This coupon is inactive." };
+  if (coupon.expires_at && Date.parse(coupon.expires_at) <= Date.now()) {
+    return { statusCode: 409, error: "This coupon has expired." };
+  }
+  return null;
+}
+
+function calculateDiscount(coupon, originalAmount) {
+  const rawDiscount = coupon.discount_type === "PERCENTAGE"
+    ? originalAmount * coupon.discount_value / 100
+    : coupon.discount_value;
+  const discountAmount = Math.min(originalAmount, Math.round(rawDiscount * 100) / 100);
+  return {
+    original_amount: originalAmount,
+    discount_amount: discountAmount,
+    final_amount: Math.round((originalAmount - discountAmount) * 100) / 100,
+  };
+}
+
+app.post("/api/coupons/validate", (req, res) => {
+  const code = normalizeCouponCode(req.body?.code);
+  const originalAmount = req.body?.amount;
+  if (!code) return res.status(400).json({ error: "Enter a valid coupon code." });
+  if (!Number.isFinite(originalAmount) || originalAmount <= 0 || originalAmount > 1000000) {
+    return res.status(400).json({ error: "Booking amount must be greater than 0 and no more than 1000000." });
+  }
+
+  const coupon = db.prepare("SELECT * FROM coupons WHERE code = ?").get(code);
+  const couponError = getCouponError(coupon);
+  if (couponError) return res.status(couponError.statusCode).json({ error: couponError.error });
+
+  res.json({ code: coupon.code, ...calculateDiscount(coupon, Math.round(originalAmount * 100) / 100) });
+});
+
 app.get("/api/shows/:id/seats", (req, res) => {
   const showId = parseId(req.params.id);
   if (!showId) return res.status(400).json({ error: "Show ID must be a positive integer." });
@@ -281,18 +366,21 @@ app.get("/api/shows/:id/seats", (req, res) => {
 });
 
 app.post("/api/bookings", (req, res) => {
-  const { showId: rawShowId, customerName, customerEmail, seats } = req.body || {};
+  const { showId: rawShowId, customerName, customerEmail, seats, couponCode: rawCouponCode } = req.body || {};
   const showId = parseId(rawShowId);
   const name = typeof customerName === "string" ? customerName.trim() : "";
-  const email = typeof customerEmail === "string" ? customerEmail.trim().toLowerCase() : "";
+  const email = validateCustomerEmail(customerEmail);
+  const hasCouponCode = rawCouponCode !== undefined && rawCouponCode !== null && rawCouponCode !== "";
+  const couponCode = hasCouponCode ? normalizeCouponCode(rawCouponCode) : "";
 
   if (!showId) return res.status(400).json({ error: "A valid show is required." });
   if (name.length < 2 || name.length > 100) {
     return res.status(400).json({ error: "Name must be between 2 and 100 characters." });
   }
-  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  if (!email) {
     return res.status(400).json({ error: "Enter a valid email address." });
   }
+  if (hasCouponCode && !couponCode) return res.status(400).json({ error: "Enter a valid coupon code." });
   if (!Array.isArray(seats) || seats.length === 0 || seats.length > 40) {
     return res.status(400).json({ error: "Choose between 1 and 40 seats." });
   }
@@ -308,10 +396,12 @@ app.post("/api/bookings", (req, res) => {
   const show = db.prepare("SELECT id, ticket_price FROM shows WHERE id = ?").get(showId);
   if (!show) return res.status(404).json({ error: "Show not found." });
 
-  const totalAmount = Number((show.ticket_price * normalizedSeats.length).toFixed(2));
+  const originalAmount = Number((show.ticket_price * normalizedSeats.length).toFixed(2));
   const insertBooking = db.prepare(`
-    INSERT INTO bookings (show_id, customer_name, customer_email, total_amount)
-    VALUES (?, ?, ?, ?)
+    INSERT INTO bookings (
+      show_id, customer_name, customer_email, total_amount,
+      original_amount, discount_amount, final_amount, coupon_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const insertSeat = db.prepare(`
     INSERT INTO booked_seats (booking_id, show_id, seat_number) VALUES (?, ?, ?)
@@ -319,20 +409,58 @@ app.post("/api/bookings", (req, res) => {
 
   try {
     const createBooking = db.transaction(() => {
-      const { lastInsertRowid: bookingId } = insertBooking.run(showId, name, email, totalAmount);
+      let coupon = null;
+      let amounts = { original_amount: originalAmount, discount_amount: 0, final_amount: originalAmount };
+      if (couponCode) {
+        coupon = db.prepare("SELECT * FROM coupons WHERE code = ?").get(couponCode);
+        const couponError = getCouponError(coupon);
+        if (couponError) return { error: couponError.error, statusCode: couponError.statusCode };
+        amounts = calculateDiscount(coupon, originalAmount);
+      }
+
+      const { lastInsertRowid: bookingId } = insertBooking.run(
+        showId,
+        name,
+        email,
+        amounts.final_amount,
+        amounts.original_amount,
+        amounts.discount_amount,
+        amounts.final_amount,
+        coupon?.id ?? null,
+      );
       normalizedSeats.forEach((seat) => insertSeat.run(bookingId, showId, seat));
-      return Number(bookingId);
+      if (coupon) {
+        db.prepare(`
+          INSERT INTO coupon_usages (
+            coupon_id, booking_id, code, discount_type, discount_value,
+            original_amount, discount_amount, final_amount
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          coupon.id,
+          bookingId,
+          coupon.code,
+          coupon.discount_type,
+          coupon.discount_value,
+          amounts.original_amount,
+          amounts.discount_amount,
+          amounts.final_amount,
+        );
+      }
+      return { bookingId: Number(bookingId) };
     });
 
-    const bookingId = createBooking();
+    const result = createBooking();
+    if (result.error) return res.status(result.statusCode).json({ error: result.error });
     const booking = db.prepare(`
       SELECT b.id, b.show_id, b.customer_name, b.customer_email, b.total_amount, b.status, b.created_at,
+             b.original_amount, b.discount_amount, b.final_amount, cu.code AS coupon_code,
              s.show_time, s.ticket_price, m.title AS movie_title
       FROM bookings b
       JOIN shows s ON s.id = b.show_id
       JOIN movies m ON m.id = s.movie_id
+      LEFT JOIN coupon_usages cu ON cu.booking_id = b.id
       WHERE b.id = ?
-    `).get(bookingId);
+    `).get(result.bookingId);
 
     res.status(201).json({ ...booking, seats: normalizedSeats.sort((a, b) => a - b) });
   } catch (error) {
@@ -351,12 +479,14 @@ app.get("/api/bookings", (req, res) => {
   }
 
   const bookings = db.prepare(`
-    SELECT b.id, b.total_amount, b.status, b.created_at, s.show_time, m.title AS movie_title,
+    SELECT b.id, b.total_amount, b.original_amount, b.discount_amount, b.final_amount,
+           cu.code AS coupon_code, b.status, b.created_at, s.show_time, m.title AS movie_title,
            GROUP_CONCAT(bs.seat_number, ',') AS seats
     FROM bookings b
     JOIN shows s ON s.id = b.show_id
     JOIN movies m ON m.id = s.movie_id
     JOIN booked_seats bs ON bs.booking_id = b.id
+    LEFT JOIN coupon_usages cu ON cu.booking_id = b.id
     WHERE b.customer_email = ?
     GROUP BY b.id
     ORDER BY b.created_at DESC
@@ -426,6 +556,120 @@ function requireAdmin(req, res, next) {
 }
 
 app.use("/api/admin", requireAdmin);
+
+function validateCoupon(input) {
+  const code = normalizeCouponCode(input.code);
+  const discountType = input.discount_type;
+  const discountValue = input.discount_value;
+  const expiresAt = input.expires_at;
+  const isActive = input.is_active === undefined ? true : input.is_active;
+
+  if (!code) return { error: "Coupon code must be 2-32 letters, numbers, underscores or hyphens." };
+  if (discountType !== "PERCENTAGE" && discountType !== "FIXED") {
+    return { error: "Choose a percentage or fixed-amount discount." };
+  }
+  if (!Number.isFinite(discountValue) || discountValue <= 0 || discountValue > 10000) {
+    return { error: "Discount must be greater than 0 and no more than 10000." };
+  }
+  if (discountType === "PERCENTAGE" && discountValue > 100) {
+    return { error: "Percentage discounts cannot exceed 100%." };
+  }
+  if (typeof isActive !== "boolean") return { error: "Coupon active status must be true or false." };
+
+  let normalizedExpiry = null;
+  if (expiresAt !== null && expiresAt !== undefined && expiresAt !== "") {
+    if (typeof expiresAt !== "string" || !Number.isFinite(Date.parse(expiresAt))) {
+      return { error: "Enter a valid coupon expiration date." };
+    }
+    const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(expiresAt);
+    const expiryDate = dateOnly
+      ? new Date(`${expiresAt}T23:59:59.999Z`)
+      : new Date(expiresAt);
+    if (!Number.isFinite(expiryDate.getTime())) return { error: "Enter a valid coupon expiration date." };
+    if (dateOnly && expiryDate.toISOString().slice(0, 10) !== expiresAt) {
+      return { error: "Enter a valid coupon expiration date." };
+    }
+    normalizedExpiry = expiryDate.toISOString();
+  }
+
+  return {
+    coupon: {
+      code,
+      discount_type: discountType,
+      discount_value: discountValue,
+      expires_at: normalizedExpiry,
+      is_active: Number(isActive),
+    },
+  };
+}
+
+app.get("/api/admin/coupons", (req, res) => {
+  const coupons = db.prepare(`
+    SELECT c.*, COUNT(u.id) AS usage_count
+    FROM coupons c
+    LEFT JOIN coupon_usages u ON u.coupon_id = c.id
+    GROUP BY c.id
+    ORDER BY c.created_at DESC, c.id DESC
+  `).all();
+  res.json(coupons);
+});
+
+app.post("/api/admin/coupons", (req, res) => {
+  const result = validateCoupon(req.body || {});
+  if (result.error) return res.status(400).json({ error: result.error });
+
+  try {
+    const { lastInsertRowid } = db.prepare(`
+      INSERT INTO coupons (code, discount_type, discount_value, expires_at, is_active)
+      VALUES (@code, @discount_type, @discount_value, @expires_at, @is_active)
+    `).run(result.coupon);
+    res.status(201).json(db.prepare("SELECT * FROM coupons WHERE id = ?").get(lastInsertRowid));
+  } catch (error) {
+    if (error.code === "SQLITE_CONSTRAINT_UNIQUE") {
+      return res.status(409).json({ error: "A coupon with this code already exists." });
+    }
+    throw error;
+  }
+});
+
+app.put("/api/admin/coupons/:id", (req, res) => {
+  const id = parseId(req.params.id);
+  if (!id) return res.status(400).json({ error: "Coupon ID must be a positive integer." });
+  if (!db.prepare("SELECT id FROM coupons WHERE id = ?").get(id)) {
+    return res.status(404).json({ error: "Coupon not found." });
+  }
+  const result = validateCoupon(req.body || {});
+  if (result.error) return res.status(400).json({ error: result.error });
+
+  try {
+    db.prepare(`
+      UPDATE coupons
+      SET code = @code, discount_type = @discount_type, discount_value = @discount_value,
+          expires_at = @expires_at, is_active = @is_active
+      WHERE id = @id
+    `).run({ ...result.coupon, id });
+    res.json(db.prepare("SELECT * FROM coupons WHERE id = ?").get(id));
+  } catch (error) {
+    if (error.code === "SQLITE_CONSTRAINT_UNIQUE") {
+      return res.status(409).json({ error: "A coupon with this code already exists." });
+    }
+    throw error;
+  }
+});
+
+app.delete("/api/admin/coupons/:id", (req, res) => {
+  const id = parseId(req.params.id);
+  if (!id) return res.status(400).json({ error: "Coupon ID must be a positive integer." });
+  if (!db.prepare("SELECT id FROM coupons WHERE id = ?").get(id)) {
+    return res.status(404).json({ error: "Coupon not found." });
+  }
+  if (db.prepare("SELECT id FROM coupon_usages WHERE coupon_id = ? LIMIT 1").get(id)) {
+    return res.status(409).json({ error: "This coupon has usage history and cannot be deleted. Deactivate it instead." });
+  }
+
+  db.prepare("DELETE FROM coupons WHERE id = ?").run(id);
+  res.status(204).end();
+});
 
 function validateMovie(input) {
   const movie = {
@@ -614,13 +858,15 @@ app.delete("/api/admin/shows/:id", (req, res) => {
 
 app.get("/api/admin/bookings", (req, res) => {
   const bookings = db.prepare(`
-    SELECT b.id, b.customer_name, b.customer_email, b.total_amount, b.created_at,
+    SELECT b.id, b.customer_name, b.customer_email, b.total_amount, b.original_amount,
+           b.discount_amount, b.final_amount, cu.code AS coupon_code, b.created_at,
            s.show_time, m.title AS movie_title,
            GROUP_CONCAT(bs.seat_number, ',') AS seats
     FROM bookings b
     JOIN shows s ON s.id = b.show_id
     JOIN movies m ON m.id = s.movie_id
     JOIN booked_seats bs ON bs.booking_id = b.id
+    LEFT JOIN coupon_usages cu ON cu.booking_id = b.id
     GROUP BY b.id
     ORDER BY b.created_at DESC
   `).all().map((booking) => ({

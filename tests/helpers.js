@@ -44,4 +44,4 @@ function postJson(baseUrl, endpoint, body, headers = {}) {
   });
 }
 
-module.exports = { postJson, request, startApi };
+module.exports = { db, postJson, request, startApi };

@@ -45,11 +45,17 @@ Set the environment variables in the backend terminal before starting the server
 ## Booking flow
 
 1. Choose a movie and show.
-2. Select one or more available seats and enter a name and email.
-3. Confirm the reservation. The backend calculates the total and saves the booking in a SQLite transaction.
+2. Select one or more available seats, optionally apply a coupon, and enter a name and email.
+3. Confirm the reservation. The backend validates the coupon, calculates the discount and saves the booking and coupon usage in a SQLite transaction.
 4. Visit **My bookings** and search with the same email address.
 
 Seat numbers 1-40 are unique per show. Concurrent attempts to reserve the same seat are protected by a SQLite unique constraint; the losing request receives an HTTP 409 response.
+
+## Coupons and watchlist
+
+Admins can create, edit, deactivate or delete coupons from the dashboard. Coupons support percentage or fixed-amount discounts and optional expiration dates. Applied discounts are recalculated on the backend at booking time; coupon usage (including a snapshot of the applied coupon terms) and original, discount and final amounts are saved with the reservation. Coupons with usage history cannot be deleted, preserving records.
+
+Customers can favourite movies with the heart button on movie cards and manage them from **Watchlist**. Favourites are stored in SQLite and associated with the booking email used elsewhere in the app. Enter that email on the Watchlist page; duplicate favourites are ignored.
 
 ## Ratings and reviews
 
@@ -72,6 +78,9 @@ Every confirmed booking gets a QR code containing only `MOVIEBOOK:<booking-id>`.
 | GET | `/api/movies/:id/reviews` | Get movie reviews, average rating and rating distribution |
 | GET | `/api/movies/:id/shows` | List its shows |
 | GET | `/api/recommendations?email=...` | Get personalized or popular recommendations; email is optional |
+| POST | `/api/coupons/validate` | Validate a coupon and preview the discount for a booking amount |
+| GET, POST | `/api/watchlist` | List or add customer favourites |
+| DELETE | `/api/watchlist/:movieId?email=...` | Remove a customer favourite |
 | GET | `/api/shows/:id/seats` | Get show details and booked seats |
 | POST | `/api/bookings` | Create a booking |
 | GET | `/api/bookings?email=...` | Search bookings by customer email |
@@ -91,6 +100,8 @@ Except for `POST /api/admin/login`, admin endpoints require the bearer token ret
 | PUT, DELETE | `/api/admin/shows/:id` | Update or delete a show |
 | GET | `/api/admin/bookings` | View customer bookings and seats |
 | GET, DELETE | `/api/admin/reviews` | List or remove customer reviews |
+| GET, POST | `/api/admin/coupons` | List or create coupons |
+| PUT, DELETE | `/api/admin/coupons/:id` | Update or delete an unused coupon |
 | POST | `/api/admin/tickets/verify` | Verify a booking ID or QR value such as `MOVIEBOOK:12` |
 
 Movies and shows with existing bookings cannot be deleted, and booked shows cannot be edited. These safeguards preserve customer booking history.
@@ -102,9 +113,12 @@ Booking request example:
   "showId": 1,
   "customerName": "Alex Taylor",
   "customerEmail": "alex@example.com",
-  "seats": [3, 4]
+  "seats": [3, 4],
+  "couponCode": "SAVE25"
 }
 ```
+
+`couponCode` is optional. A successful booking response includes `original_amount`, `discount_amount`, `final_amount`, and `coupon_code`.
 
 Review request example:
 

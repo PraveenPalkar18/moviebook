@@ -31,8 +31,22 @@ export const getRecommendations = (email) =>
   request(`/recommendations${email ? `?email=${encodeURIComponent(email)}` : ""}`);
 export const createBooking = (booking) =>
   request("/bookings", { method: "POST", body: JSON.stringify(booking) });
+export const validateCoupon = (code, amount) =>
+  request("/coupons/validate", {
+    method: "POST",
+    body: JSON.stringify({ code, amount }),
+  });
 export const getBookings = (email) =>
   request(`/bookings?email=${encodeURIComponent(email)}`);
+export const getWatchlist = (email) =>
+  request(`/watchlist?email=${encodeURIComponent(email)}`);
+export const addWatchlistMovie = (email, movieId) =>
+  request("/watchlist", {
+    method: "POST",
+    body: JSON.stringify({ email, movieId }),
+  });
+export const removeWatchlistMovie = (email, movieId) =>
+  request(`/watchlist/${movieId}?email=${encodeURIComponent(email)}`, { method: "DELETE" });
 export const getMovieReviews = (id) => request(`/movies/${id}/reviews`);
 export const createMovieReview = (review) =>
   request("/reviews", { method: "POST", body: JSON.stringify(review) });
@@ -71,5 +85,12 @@ export const deleteAdminShow = (id) => adminRequest(`/shows/${id}`, { method: "D
 export const getAdminBookings = () => adminRequest("/bookings");
 export const getAdminReviews = () => adminRequest("/reviews");
 export const deleteAdminReview = (id) => adminRequest(`/reviews/${id}`, { method: "DELETE" });
+export const getAdminCoupons = () => adminRequest("/coupons");
+export const saveAdminCoupon = (coupon, id) =>
+  adminRequest(id ? `/coupons/${id}` : "/coupons", {
+    method: id ? "PUT" : "POST",
+    body: JSON.stringify(coupon),
+  });
+export const deleteAdminCoupon = (id) => adminRequest(`/coupons/${id}`, { method: "DELETE" });
 export const verifyAdminTicket = (qrCode) =>
   adminRequest("/tickets/verify", { method: "POST", body: JSON.stringify({ qrCode }) });

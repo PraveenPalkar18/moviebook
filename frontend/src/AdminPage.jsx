@@ -1,15 +1,18 @@
 import { useEffect, useState } from "react";
 import {
   deleteAdminMovie,
+  deleteAdminCoupon,
   deleteAdminReview,
   deleteAdminShow,
   getAdminBookings,
+  getAdminCoupons,
   getAdminDashboard,
   getAdminMovies,
   getAdminReviews,
   getAdminShows,
   loginAdmin,
   saveAdminMovie,
+  saveAdminCoupon,
   saveAdminShow,
   verifyAdminTicket,
 } from "./api";
@@ -18,6 +21,7 @@ const sections = [
   { id: "overview", label: "Overview" },
   { id: "movies", label: "Movies" },
   { id: "shows", label: "Shows" },
+  { id: "coupons", label: "Coupons" },
   { id: "bookings", label: "Bookings" },
   { id: "reviews", label: "Reviews" },
   { id: "verification", label: "Verify ticket" },
@@ -198,6 +202,68 @@ function ShowForm({ show, movies, onSave, onCancel, saving, error }) {
   );
 }
 
+function CouponForm({ coupon, onSave, onCancel, saving, error }) {
+  const [form, setForm] = useState(() => ({
+    code: coupon?.code || "",
+    discount_type: coupon?.discount_type || "PERCENTAGE",
+    discount_value: coupon?.discount_value ?? "",
+    expires_at: coupon?.expires_at ? localDateTime(coupon.expires_at) : "",
+    is_active: coupon ? Boolean(coupon.is_active) : true,
+  }));
+
+  function update(field, value) {
+    setForm((current) => ({ ...current, [field]: value }));
+  }
+
+  function submit(event) {
+    event.preventDefault();
+    onSave({
+      ...form,
+      code: form.code.trim().toUpperCase(),
+      discount_value: Number(form.discount_value),
+      expires_at: form.expires_at ? new Date(form.expires_at).toISOString() : null,
+    });
+  }
+
+  return (
+    <form className="admin-edit-form" onSubmit={submit}>
+      <h2 className="h5 fw-bold">{coupon ? "Edit coupon" : "Create a coupon"}</h2>
+      <div className="row g-3">
+        <div className="col-md-4">
+          <label className="form-label" htmlFor="coupon-code">Coupon code</label>
+          <input id="coupon-code" className="form-control text-uppercase" value={form.code} onChange={(event) => update("code", event.target.value)} minLength="2" maxLength="32" pattern="[A-Za-z0-9][A-Za-z0-9_-]{1,31}" required />
+        </div>
+        <div className="col-md-4">
+          <label className="form-label" htmlFor="coupon-type">Discount type</label>
+          <select id="coupon-type" className="form-select" value={form.discount_type} onChange={(event) => update("discount_type", event.target.value)}>
+            <option value="PERCENTAGE">Percentage</option>
+            <option value="FIXED">Fixed amount</option>
+          </select>
+        </div>
+        <div className="col-md-4">
+          <label className="form-label" htmlFor="coupon-value">Discount {form.discount_type === "PERCENTAGE" ? "(%)" : "($)"}</label>
+          <input id="coupon-value" className="form-control" type="number" min="0.01" max={form.discount_type === "PERCENTAGE" ? "100" : "10000"} step="0.01" value={form.discount_value} onChange={(event) => update("discount_value", event.target.value)} required />
+        </div>
+        <div className="col-md-6">
+          <label className="form-label" htmlFor="coupon-expiry">Expiration date and time (optional)</label>
+          <input id="coupon-expiry" className="form-control" type="datetime-local" value={form.expires_at} onChange={(event) => update("expires_at", event.target.value)} />
+        </div>
+        <div className="col-md-6 d-flex align-items-end">
+          <div className="form-check mb-2">
+            <input id="coupon-active" className="form-check-input" type="checkbox" checked={form.is_active} onChange={(event) => update("is_active", event.target.checked)} />
+            <label className="form-check-label" htmlFor="coupon-active">Coupon is active</label>
+          </div>
+        </div>
+      </div>
+      {error && <div className="alert alert-danger mt-3 mb-0">{error}</div>}
+      <div className="d-flex gap-2 mt-3">
+        <button className="btn btn-primary" type="submit" disabled={saving}>{saving ? "Saving…" : "Save coupon"}</button>
+        <button className="btn btn-outline-secondary" type="button" onClick={onCancel} disabled={saving}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
 function AdminPage() {
   const [authenticated, setAuthenticated] = useState(() => Boolean(sessionStorage.getItem("adminToken")));
   const [activeSection, setActiveSection] = useState("overview");
@@ -212,6 +278,8 @@ function AdminPage() {
   const [editingMovie, setEditingMovie] = useState(null);
   const [showFormOpen, setShowFormOpen] = useState(false);
   const [editingShow, setEditingShow] = useState(null);
+  const [couponFormOpen, setCouponFormOpen] = useState(false);
+  const [editingCoupon, setEditingCoupon] = useState(null);
 
   useEffect(() => {
     if (!authenticated) return undefined;
@@ -220,6 +288,7 @@ function AdminPage() {
       overview: getAdminDashboard,
       movies: getAdminMovies,
       shows: getAdminShows,
+      coupons: getAdminCoupons,
       bookings: getAdminBookings,
       reviews: getAdminReviews,
       verification: () => Promise.resolve([]),
@@ -320,6 +389,34 @@ function AdminPage() {
     }
   }
 
+  async function saveCoupon(coupon) {
+    setSaving(true);
+    setActionError("");
+    try {
+      await saveAdminCoupon(coupon, editingCoupon?.id);
+      setCouponFormOpen(false);
+      setEditingCoupon(null);
+      setNotice(editingCoupon ? "Coupon updated." : "Coupon created.");
+      setRefresh((value) => value + 1);
+    } catch (error) {
+      setActionError(error.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function removeCoupon(coupon) {
+    if (!window.confirm(`Delete coupon "${coupon.code}"?`)) return;
+    setActionError("");
+    try {
+      await deleteAdminCoupon(coupon.id);
+      setNotice("Coupon deleted.");
+      setRefresh((value) => value + 1);
+    } catch (error) {
+      setActionError(error.message);
+    }
+  }
+
   function selectSection(section) {
     setActiveSection(section);
     setData(null);
@@ -330,6 +427,8 @@ function AdminPage() {
     setEditingMovie(null);
     setShowFormOpen(false);
     setEditingShow(null);
+    setCouponFormOpen(false);
+    setEditingCoupon(null);
   }
 
   if (!authenticated) return <AdminLogin onLogin={signIn} />;
@@ -392,6 +491,16 @@ function AdminPage() {
           error={actionError}
           refresh={refresh}
         />
+      )}
+      {!loading && !loadError && activeSection === "coupons" && Array.isArray(data) && (
+        <section className="mt-4">
+          <div className="admin-section-heading">
+            <div><h2 className="h4 fw-bold mb-1">Coupons</h2><p className="text-secondary mb-0">Create percentage or fixed discounts and manage expiration.</p></div>
+            <button className="btn btn-primary" type="button" onClick={() => { setEditingCoupon(null); setCouponFormOpen(true); setActionError(""); }}>Create coupon</button>
+          </div>
+          {couponFormOpen && <CouponForm key={editingCoupon?.id || "new"} coupon={editingCoupon} onSave={saveCoupon} onCancel={() => { setCouponFormOpen(false); setEditingCoupon(null); setActionError(""); }} saving={saving} error={actionError} />}
+          <CouponTable coupons={data} onEdit={(coupon) => { setEditingCoupon(coupon); setCouponFormOpen(true); setActionError(""); }} onDelete={removeCoupon} />
+        </section>
       )}
       {!loading && !loadError && activeSection === "bookings" && Array.isArray(data) && (
         <BookingsTable bookings={data} />
@@ -563,6 +672,32 @@ function BookingsTable({ bookings }) {
         </div>
       )}
     </section>
+  );
+}
+
+function CouponTable({ coupons, onEdit, onDelete }) {
+  if (!coupons.length) return <p className="text-secondary mt-4">No coupons have been created.</p>;
+  return (
+    <div className="table-responsive admin-table-wrap mt-4">
+      <table className="table align-middle mb-0">
+        <thead><tr><th>Code</th><th>Discount</th><th>Expires</th><th>Status</th><th>Uses</th><th>Actions</th></tr></thead>
+        <tbody>
+          {coupons.map((coupon) => {
+            const expired = coupon.expires_at && Date.parse(coupon.expires_at) < Date.now();
+            return (
+              <tr key={coupon.id}>
+                <td className="fw-semibold">{coupon.code}</td>
+                <td>{coupon.discount_type === "PERCENTAGE" ? `${coupon.discount_value}%` : formatCurrency(coupon.discount_value)}</td>
+                <td>{coupon.expires_at ? displayDate(coupon.expires_at) : "Never"}</td>
+                <td><span className={`badge ${coupon.is_active && !expired ? "text-bg-success" : "text-bg-secondary"}`}>{expired ? "Expired" : coupon.is_active ? "Active" : "Inactive"}</span></td>
+                <td>{coupon.usage_count}</td>
+                <td><div className="d-flex gap-2"><button className="btn btn-sm btn-outline-primary" type="button" onClick={() => onEdit(coupon)}>Edit</button><button className="btn btn-sm btn-outline-danger" type="button" onClick={() => onDelete(coupon)}>Delete</button></div></td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
