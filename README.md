@@ -44,12 +44,14 @@ Set the environment variables in the backend terminal before starting the server
 
 ## Booking flow
 
-1. Choose a movie and show.
-2. Select one or more available seats, optionally apply a coupon, and enter a name and email.
-3. Confirm the reservation. The backend validates the coupon, calculates the discount and saves the booking and coupon usage in a SQLite transaction.
+1. Choose a movie, theatre and available screen/show.
+2. Select seats from the screen map. Regular, Premium and VIP seats have distinct colours and prices; optionally apply a coupon and enter a name and email.
+3. Confirm the reservation. The backend determines each seat category and price, validates the coupon, calculates the discount and saves the booking and coupon usage in a SQLite transaction.
 4. Visit **My bookings** and search with the same email address.
 
-Seat numbers 1-40 are unique per show. Concurrent attempts to reserve the same seat are protected by a SQLite unique constraint; the losing request receives an HTTP 409 response.
+Each screen has a configurable capacity of 1-300 seats. New screen layouts use Regular, Premium and VIP sections, and admins set the price for each category on each show. Seat numbers are unique per show. Concurrent attempts to reserve the same seat are protected by a SQLite unique constraint; the losing request receives an HTTP 409 response. Booking confirmations and history include theatre, screen, seat categories and their price snapshots.
+
+Admins can add, edit and delete theatres and screens in **Theatres & screens**. Shows are assigned to a specific screen and the API rejects schedules that overlap the movie duration on that screen. Existing shows are migrated to a default theatre and screens without changing booking records; legacy ticket prices are applied to all three seat categories.
 
 ## Coupons and watchlist
 
@@ -77,11 +79,12 @@ Every confirmed booking gets a QR code containing only `MOVIEBOOK:<booking-id>`.
 | GET | `/api/movies/:id` | Get a movie |
 | GET | `/api/movies/:id/reviews` | Get movie reviews, average rating and rating distribution |
 | GET | `/api/movies/:id/shows` | List its shows |
+| GET | `/api/theatres` | List theatres |
 | GET | `/api/recommendations?email=...` | Get personalized or popular recommendations; email is optional |
 | POST | `/api/coupons/validate` | Validate a coupon and preview the discount for a booking amount |
 | GET, POST | `/api/watchlist` | List or add customer favourites |
 | DELETE | `/api/watchlist/:movieId?email=...` | Remove a customer favourite |
-| GET | `/api/shows/:id/seats` | Get show details and booked seats |
+| GET | `/api/shows/:id/seats` | Get theatre, screen, seat categories, prices and booked seats |
 | POST | `/api/bookings` | Create a booking |
 | GET | `/api/bookings?email=...` | Search bookings by customer email |
 | POST | `/api/reviews` | Submit a review for a completed booking |
@@ -96,6 +99,10 @@ Except for `POST /api/admin/login`, admin endpoints require the bearer token ret
 | GET | `/api/admin/dashboard` | Read totals, revenue and per-show seat availability |
 | GET, POST | `/api/admin/movies` | List or add movies |
 | PUT, DELETE | `/api/admin/movies/:id` | Update or delete a movie |
+| GET, POST | `/api/admin/theatres` | List or add theatres |
+| PUT, DELETE | `/api/admin/theatres/:id` | Update or delete a theatre |
+| GET, POST | `/api/admin/screens` | List or add screens |
+| PUT, DELETE | `/api/admin/screens/:id` | Update or delete a screen |
 | GET, POST | `/api/admin/shows` | List or add show timings |
 | PUT, DELETE | `/api/admin/shows/:id` | Update or delete a show |
 | GET | `/api/admin/bookings` | View customer bookings and seats |
@@ -118,7 +125,7 @@ Booking request example:
 }
 ```
 
-`couponCode` is optional. A successful booking response includes `original_amount`, `discount_amount`, `final_amount`, and `coupon_code`.
+`couponCode` is optional. Seat prices are never accepted from the customer; the server calculates them from the selected screen seat categories and the show's configured prices. A successful booking response includes `seat_details`, theatre/screen fields, `original_amount`, `discount_amount`, `final_amount`, and `coupon_code`.
 
 Review request example:
 

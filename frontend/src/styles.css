@@ -55,15 +55,24 @@ a { text-decoration: none; }
 .seat-legend { display: flex; justify-content: center; gap: 1.5rem; color: #64748b; font-size: .85rem; }
 .seat-legend span { display: inline-flex; align-items: center; gap: .4rem; }
 .seat-dot { width: 13px; height: 13px; border-radius: 4px; }
-.available-dot { background: #22c55e; }
+.regular-dot { background: #22c55e; }
+.premium-dot { background: #f59e0b; }
+.vip-dot { background: #8b5cf6; }
 .selected-dot { background: #3b82f6; }
 .booked-dot { background: #ef4444; }
 .seat-grid { display: grid; width: min(100%, 410px); grid-template-columns: repeat(8, 1fr); gap: .7rem; margin: auto; }
-.seat { aspect-ratio: 1; border: 0; border-radius: 7px 7px 4px 4px; color: #fff; font-size: .82rem; font-weight: 700; }
-.seat.available { background: #22c55e; }
-.seat.available:hover { background: #16a34a; }
+.seat { display: flex; min-width: 0; aspect-ratio: 1; flex-direction: column; align-items: center; justify-content: center; gap: .1rem; padding: .15rem; border: 0; border-radius: 7px 7px 4px 4px; color: #fff; font-size: .78rem; font-weight: 700; }
+.seat small { font-size: .52rem; font-weight: 500; line-height: 1; }
+.seat.regular { background: #22c55e; }
+.seat.regular:hover { background: #16a34a; }
+.seat.premium { background: #f59e0b; }
+.seat.premium:hover { background: #d97706; }
+.seat.vip { background: #8b5cf6; }
+.seat.vip:hover { background: #7c3aed; }
 .seat.selected { background: #3b82f6; }
 .seat.booked { background: #ef4444; cursor: not-allowed; opacity: .8; }
+.selected-seat-prices { display: grid; gap: .35rem; color: #64748b; font-size: .85rem; }
+.selected-seat-prices span { display: flex; justify-content: space-between; }
 .booking-form-wrap { max-width: 620px; padding: 1.5rem; border: 1px solid #e7eaf0; border-radius: 14px; background: #fff; }
 .confirmation-card { max-width: 490px; padding: 2.25rem; border: 1px solid #e7eaf0; border-radius: 18px; background: #fff; box-shadow: 0 12px 40px #1720330d; }
 .confirmation-check { display: grid; width: 58px; height: 58px; margin: 0 auto 1rem; place-items: center; border-radius: 50%; background: #dcfce7; color: #15803d; font-size: 1.8rem; font-weight: 800; }

@@ -25,7 +25,9 @@ async function request(path, options = {}) {
 
 export const getMovies = () => request("/movies");
 export const getMovie = (id) => request(`/movies/${id}`);
-export const getShows = (id) => request(`/movies/${id}/shows`);
+export const getTheatres = () => request("/theatres");
+export const getShows = (id, theatreId) =>
+  request(`/movies/${id}/shows${theatreId ? `?theatreId=${encodeURIComponent(theatreId)}` : ""}`);
 export const getSeats = (id) => request(`/shows/${id}/seats`);
 export const getRecommendations = (email) =>
   request(`/recommendations${email ? `?email=${encodeURIComponent(email)}` : ""}`);
@@ -69,6 +71,21 @@ async function adminRequest(path, options = {}) {
 
 export const getAdminDashboard = () => adminRequest("/dashboard");
 export const getAdminMovies = () => adminRequest("/movies");
+export const getAdminTheatres = () => adminRequest("/theatres");
+export const saveAdminTheatre = (theatre, id) =>
+  adminRequest(id ? `/theatres/${id}` : "/theatres", {
+    method: id ? "PUT" : "POST",
+    body: JSON.stringify(theatre),
+  });
+export const deleteAdminTheatre = (id) => adminRequest(`/theatres/${id}`, { method: "DELETE" });
+export const getAdminScreens = (theatreId) =>
+  adminRequest(`/screens${theatreId ? `?theatreId=${encodeURIComponent(theatreId)}` : ""}`);
+export const saveAdminScreen = (screen, id) =>
+  adminRequest(id ? `/screens/${id}` : "/screens", {
+    method: id ? "PUT" : "POST",
+    body: JSON.stringify(screen),
+  });
+export const deleteAdminScreen = (id) => adminRequest(`/screens/${id}`, { method: "DELETE" });
 export const saveAdminMovie = (movie, id) =>
   adminRequest(id ? `/movies/${id}` : "/movies", {
     method: id ? "PUT" : "POST",

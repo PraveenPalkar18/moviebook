@@ -57,7 +57,7 @@ after(() => {
   fs.rmSync(temporaryDirectory, { recursive: true, force: true });
 });
 
-test("adds coupon and watchlist schema without changing existing bookings or seats", () => {
+test("adds theatre, screen, and pricing schema without changing existing bookings or seats", () => {
   const booking = migratedDb.prepare(`
     SELECT id, customer_name, customer_email, total_amount, status,
            original_amount, discount_amount, final_amount, coupon_id
@@ -74,10 +74,39 @@ test("adds coupon and watchlist schema without changing existing bookings or sea
     final_amount: 25,
     coupon_id: null,
   });
+  assert.deepEqual(migratedDb.prepare(`
+    SELECT theatre_name, theatre_location, theatre_address, screen_name
+    FROM bookings WHERE id = 1
+  `).get(), {
+    theatre_name: "MovieBook Cinema",
+    theatre_location: "Downtown",
+    theatre_address: "1 Main Street",
+    screen_name: "Screen 1",
+  });
 
   const seats = migratedDb.prepare("SELECT seat_number FROM booked_seats WHERE booking_id = 1 ORDER BY seat_number").all();
   assert.deepEqual(seats, [{ seat_number: 4 }, { seat_number: 5 }]);
+  const legacySeat = migratedDb.prepare(`
+    SELECT seat_category, ticket_price FROM booked_seats WHERE booking_id = 1 ORDER BY seat_number LIMIT 1
+  `).get();
+  assert.deepEqual(legacySeat, { seat_category: "Regular", ticket_price: 12.5 });
+  const legacyShow = migratedDb.prepare(`
+    SELECT s.screen_id, s.price_regular, s.price_premium, s.price_vip,
+           t.name AS theatre_name, sc.capacity
+    FROM shows s JOIN screens sc ON sc.id = s.screen_id
+    JOIN theatres t ON t.id = sc.theatre_id WHERE s.id = 1
+  `).get();
+  assert.deepEqual(legacyShow, {
+    screen_id: 1,
+    price_regular: 12.5,
+    price_premium: 12.5,
+    price_vip: 12.5,
+    theatre_name: "MovieBook Cinema",
+    capacity: 40,
+  });
   assert.equal(migratedDb.prepare("SELECT COUNT(*) AS count FROM movies").get().count, 1);
+  assert.ok(migratedDb.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'theatres'").get());
+  assert.ok(migratedDb.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'screens'").get());
   assert.ok(migratedDb.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'coupons'").get());
   assert.ok(migratedDb.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'watchlist'").get());
 });

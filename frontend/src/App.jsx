@@ -12,6 +12,7 @@ import {
   getRecommendations,
   getSeats,
   getShows,
+  getTheatres,
   removeWatchlistMovie,
   validateCoupon,
 } from "./api";
@@ -265,7 +266,13 @@ function WatchlistPage() {
 function MoviePage() {
   const { id } = useParams();
   const movieState = useLoad(() => getMovie(id), [id]);
-  const showState = useLoad(() => getShows(id), [id]);
+  const theatreState = useLoad(getTheatres, []);
+  const [selectedTheatre, setSelectedTheatre] = useState("");
+  React.useEffect(() => {
+    if (!selectedTheatre && theatreState.data?.length) setSelectedTheatre(String(theatreState.data[0].id));
+  }, [selectedTheatre, theatreState.data]);
+  const showState = useLoad(() => getShows(id, selectedTheatre), [id, selectedTheatre]);
+  const availableShows = showState.data?.filter((show) => show.available_seats > 0) || [];
   return (
     <main className="container py-5">
       <Link to="/" className="back-link">← All movies</Link>
@@ -279,16 +286,36 @@ function MoviePage() {
             <p className="text-secondary">{movieState.data.duration} min · {movieState.data.genre}</p>
             <p className="lead fs-6">{movieState.data.description}</p>
             <h2 className="h5 fw-bold mt-4">Choose a show</h2>
+            <Status loading={theatreState.loading} error={theatreState.error} />
+            {theatreState.data && (
+              <div className="mb-3">
+                <label className="form-label" htmlFor="booking-theatre">Theatre</label>
+                <select
+                  id="booking-theatre"
+                  className="form-select"
+                  value={selectedTheatre}
+                  onChange={(event) => setSelectedTheatre(event.target.value)}
+                >
+                  {theatreState.data.map((theatre) => (
+                    <option value={theatre.id} key={theatre.id}>{theatre.name} · {theatre.location}</option>
+                  ))}
+                </select>
+              </div>
+            )}
             <Status loading={showState.loading} error={showState.error} />
-            {showState.data && (
+            {showState.data && availableShows.length > 0 && (
               <div className="d-flex gap-2 flex-wrap">
-                {showState.data.map((show) => (
+                {availableShows.map((show) => (
                   <Link key={show.id} className="show-option" to={`/shows/${show.id}`}>
                     <span>{formatDate(show.show_time)}</span><strong>{formatTime(show.show_time)}</strong>
-                    <small>${Number(show.ticket_price).toFixed(2)} / ticket</small>
+                    <small>{show.theatre_name} · {show.screen_name}</small>
+                    <small>Regular ${Number(show.price_regular).toFixed(2)} · Premium ${Number(show.price_premium).toFixed(2)} · VIP ${Number(show.price_vip).toFixed(2)}</small>
                   </Link>
                 ))}
               </div>
+            )}
+            {showState.data && availableShows.length === 0 && (
+              <p className="text-secondary">No available shows at this theatre yet.</p>
             )}
           </div>
         </div>
@@ -467,9 +494,10 @@ function SeatPage() {
   const [applyingCoupon, setApplyingCoupon] = useState(false);
   const [bookingError, setBookingError] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const originalAmount = data
-    ? Number((selected.length * Number(data.show.ticket_price)).toFixed(2))
-    : 0;
+  const selectedSeatDetails = (data?.seats || []).filter((seat) => selected.includes(seat.seat_number));
+  const originalAmount = Number(selectedSeatDetails
+    .reduce((total, seat) => total + Number(seat.ticket_price), 0)
+    .toFixed(2));
   const discountAmount = couponQuote?.original_amount === originalAmount ? couponQuote.discount_amount : 0;
   const finalAmount = Number((originalAmount - discountAmount).toFixed(2));
 
@@ -530,29 +558,32 @@ function SeatPage() {
             <p className="eyebrow mb-1">SELECT YOUR SEATS</p>
             <h1 className="h3 fw-bold">{data.show.movie_title}</h1>
             <p className="text-secondary mb-1">{formatDate(data.show.show_time)} · {formatTime(data.show.show_time)}</p>
-            <p className="fw-semibold">${Number(data.show.ticket_price).toFixed(2)} per ticket</p>
+            <p className="text-secondary mb-1">{data.show.theatre_name} · {data.show.screen_name}</p>
+            <p className="small text-secondary mb-0">{data.show.theatre_address}</p>
           </div>
-          <div className="screen mx-auto mb-4">SCREEN</div>
+          <div className="screen mx-auto mb-4">{data.show.screen_name.toUpperCase()}</div>
           <div className="seat-legend mb-4">
-            <span><i className="seat-dot available-dot" />Available</span>
+            <span><i className="seat-dot regular-dot" />Regular</span>
+            <span><i className="seat-dot premium-dot" />Premium</span>
+            <span><i className="seat-dot vip-dot" />VIP</span>
             <span><i className="seat-dot selected-dot" />Selected</span>
             <span><i className="seat-dot booked-dot" />Booked</span>
           </div>
           <div className="seat-grid">
-            {Array.from({ length: 40 }, (_, index) => {
-              const seat = index + 1;
-              const booked = data.bookedSeats.includes(seat);
+            {data.seats.map((seatData) => {
+              const seat = seatData.seat_number;
+              const booked = Boolean(seatData.booked);
               const active = selected.includes(seat);
               return (
                 <button
                   type="button"
                   key={seat}
-                  className={`seat ${booked ? "booked" : active ? "selected" : "available"}`}
+                  className={`seat ${booked ? "booked" : active ? "selected" : seatData.category.toLowerCase()}`}
                   disabled={booked}
-                  aria-label={`Seat ${seat}${booked ? ", booked" : active ? ", selected" : ", available"}`}
+                  aria-label={`Seat ${seat}, ${seatData.category}, $${Number(seatData.ticket_price).toFixed(2)}${booked ? ", booked" : active ? ", selected" : ", available"}`}
                   aria-pressed={active}
                   onClick={() => toggleSeat(seat)}
-                >{seat}</button>
+                ><span>{seat}</span><small>${Number(seatData.ticket_price).toFixed(2)}</small></button>
               );
             })}
           </div>
@@ -561,6 +592,13 @@ function SeatPage() {
               <span>{selected.length} seat{selected.length === 1 ? "" : "s"} selected</span>
               <strong>Payable: ${finalAmount.toFixed(2)}</strong>
             </div>
+            {selectedSeatDetails.length > 0 && (
+              <div className="selected-seat-prices mb-3">
+                {selectedSeatDetails.map((seat) => (
+                  <span key={seat.seat_number}>Seat {seat.seat_number} · {seat.category} · ${Number(seat.ticket_price).toFixed(2)}</span>
+                ))}
+              </div>
+            )}
             <form onSubmit={submitBooking}>
               <div className="coupon-entry mb-3">
                 <label className="form-label" htmlFor="booking-coupon">Coupon code</label>
@@ -617,7 +655,16 @@ function ConfirmationPage() {
           {booking && <>
             <p><span>Movie</span><strong>{booking.movie_title}</strong></p>
             <p><span>Showtime</span><strong>{formatDate(booking.show_time)} · {formatTime(booking.show_time)}</strong></p>
+            <p><span>Theatre</span><strong>{booking.theatre_name}</strong></p>
+            <p><span>Location</span><strong>{booking.theatre_location}</strong></p>
+            <p><span>Address</span><strong>{booking.theatre_address}</strong></p>
+            <p><span>Screen</span><strong>{booking.screen_name}</strong></p>
             <p><span>Seats</span><strong>{booking.seats.join(", ")}</strong></p>
+            <p className="d-block"><span>Seat pricing</span>{booking.seat_details?.map((seat) => (
+              <strong className="d-block text-end" key={seat.seat_number}>
+                Seat {seat.seat_number} · {seat.seat_category} · ${Number(seat.ticket_price).toFixed(2)}
+              </strong>
+            ))}</p>
             <p><span>Original amount</span><strong>${Number(booking.original_amount ?? booking.total_amount).toFixed(2)}</strong></p>
             {booking.coupon_code && <p><span>Coupon</span><strong>{booking.coupon_code}</strong></p>}
             <p><span>Discount</span><strong>−${Number(booking.discount_amount || 0).toFixed(2)}</strong></p>
@@ -719,8 +766,11 @@ function BookingsPage() {
                 <p className="eyebrow mb-1">BOOKING #{booking.id}</p>
                 <h2 className="h5 fw-bold mb-1">{booking.movie_title}</h2>
                 <p className="text-secondary small mb-1">{formatDate(booking.show_time)} · {formatTime(booking.show_time)}</p>
+                <p className="small mb-1">{booking.theatre_name} · {booking.screen_name}</p>
                 {booking.coupon_code && <p className="small text-success mb-1">{booking.coupon_code} · saved ${Number(booking.discount_amount).toFixed(2)}</p>}
-                <p className="small mb-0">Seats: {booking.seats.join(", ")}</p>
+                <p className="small mb-0">
+                  Seats: {booking.seat_details.map((seat) => `${seat.seat_number} ${seat.seat_category} $${Number(seat.ticket_price).toFixed(2)}`).join(", ")}
+                </p>
               </div>
               <div className="booking-history-ticket">
                 {booking.coupon_code && <small className="text-secondary">Was ${Number(booking.original_amount).toFixed(2)}</small>}
