@@ -167,13 +167,28 @@ app.get("/api/movies/:id/shows", (req, res) => {
     return res.status(404).json({ error: "Movie not found." });
   }
 
+  const rawTheatreId = req.query.theatreId;
+  const theatreId = rawTheatreId === undefined ? null : parseId(rawTheatreId);
+  if (rawTheatreId !== undefined && !theatreId) {
+    return res.status(400).json({ error: "Theatre ID must be a positive integer." });
+  }
   const shows = db.prepare(`
-    SELECT id, movie_id, show_time, ticket_price
-    FROM shows
-    WHERE movie_id = ?
-    ORDER BY show_time
-  `).all(movieId);
+    SELECT s.id, s.movie_id, s.show_time, s.ticket_price, s.screen_id,
+           s.price_regular, s.price_premium, s.price_vip,
+           sc.name AS screen_name, sc.capacity AS total_seats,
+           sc.capacity - (SELECT COUNT(*) FROM booked_seats bs WHERE bs.show_id = s.id) AS available_seats,
+           t.id AS theatre_id, t.name AS theatre_name, t.location AS theatre_location, t.address AS theatre_address
+    FROM shows s
+    JOIN screens sc ON sc.id = s.screen_id
+    JOIN theatres t ON t.id = sc.theatre_id
+    WHERE s.movie_id = ? AND (? IS NULL OR t.id = ?)
+    ORDER BY s.show_time
+  `).all(movieId, theatreId, theatreId);
   res.json(shows);
+});
+
+app.get("/api/theatres", (req, res) => {
+  res.json(db.prepare("SELECT id, name, location, address FROM theatres ORDER BY name, id").all());
 });
 
 app.get("/api/recommendations", (req, res) => {
@@ -351,18 +366,35 @@ app.get("/api/shows/:id/seats", (req, res) => {
   if (!showId) return res.status(400).json({ error: "Show ID must be a positive integer." });
 
   const show = db.prepare(`
-    SELECT s.id, s.movie_id, s.show_time, s.ticket_price, m.title AS movie_title
+    SELECT s.id, s.movie_id, s.show_time, s.ticket_price,
+           s.price_regular, s.price_premium, s.price_vip, m.title AS movie_title,
+           sc.id AS screen_id, sc.name AS screen_name, sc.capacity AS total_seats,
+           t.id AS theatre_id, t.name AS theatre_name, t.location AS theatre_location, t.address AS theatre_address
     FROM shows s
     JOIN movies m ON m.id = s.movie_id
+    JOIN screens sc ON sc.id = s.screen_id
+    JOIN theatres t ON t.id = sc.theatre_id
     WHERE s.id = ?
   `).get(showId);
   if (!show) return res.status(404).json({ error: "Show not found." });
 
-  const bookedSeats = db.prepare(`
-    SELECT seat_number FROM booked_seats WHERE show_id = ? ORDER BY seat_number
-  `).all(showId).map((row) => row.seat_number);
+  const seats = db.prepare(`
+    SELECT ss.seat_number, ss.category,
+           CASE ss.category
+             WHEN 'Regular' THEN s.price_regular
+             WHEN 'Premium' THEN s.price_premium
+             ELSE s.price_vip
+           END AS ticket_price,
+           CASE WHEN bs.id IS NULL THEN 0 ELSE 1 END AS booked
+    FROM screen_seats ss
+    JOIN shows s ON s.screen_id = ss.screen_id
+    LEFT JOIN booked_seats bs ON bs.show_id = s.id AND bs.seat_number = ss.seat_number
+    WHERE s.id = ?
+    ORDER BY ss.seat_number
+  `).all(showId);
+  const bookedSeats = seats.filter((seat) => seat.booked).map((seat) => seat.seat_number);
 
-  res.json({ show, bookedSeats, totalSeats: 40 });
+  res.json({ show, seats, bookedSeats, totalSeats: show.total_seats });
 });
 
 app.post("/api/bookings", (req, res) => {
@@ -381,30 +413,60 @@ app.post("/api/bookings", (req, res) => {
     return res.status(400).json({ error: "Enter a valid email address." });
   }
   if (hasCouponCode && !couponCode) return res.status(400).json({ error: "Enter a valid coupon code." });
-  if (!Array.isArray(seats) || seats.length === 0 || seats.length > 40) {
-    return res.status(400).json({ error: "Choose between 1 and 40 seats." });
+  if (!Array.isArray(seats) || seats.length === 0 || seats.length > 300) {
+    return res.status(400).json({ error: "Choose between 1 and 300 seats." });
   }
 
   const normalizedSeats = seats;
   if (
-    normalizedSeats.some((seat) => !Number.isInteger(seat) || seat < 1 || seat > 40) ||
+    normalizedSeats.some((seat) => !Number.isInteger(seat) || seat < 1 || seat > 300) ||
     new Set(normalizedSeats).size !== normalizedSeats.length
   ) {
-    return res.status(400).json({ error: "Seats must be unique numbers between 1 and 40." });
+    return res.status(400).json({ error: "Seats must be unique numbers between 1 and 300." });
   }
 
-  const show = db.prepare("SELECT id, ticket_price FROM shows WHERE id = ?").get(showId);
+  const show = db.prepare(`
+    SELECT s.id, s.ticket_price, s.screen_id, s.price_regular, s.price_premium, s.price_vip,
+           sc.name AS screen_name, t.name AS theatre_name, t.location AS theatre_location,
+           t.address AS theatre_address
+    FROM shows s
+    JOIN screens sc ON sc.id = s.screen_id
+    JOIN theatres t ON t.id = sc.theatre_id
+    WHERE s.id = ?
+  `).get(showId);
   if (!show) return res.status(404).json({ error: "Show not found." });
 
-  const originalAmount = Number((show.ticket_price * normalizedSeats.length).toFixed(2));
+  const seatDetails = db.prepare(`
+    SELECT seat_number, category AS seat_category,
+           CASE category
+             WHEN 'Regular' THEN ?
+             WHEN 'Premium' THEN ?
+             ELSE ?
+           END AS ticket_price
+    FROM screen_seats
+    WHERE screen_id = ? AND seat_number IN (${normalizedSeats.map(() => "?").join(",")})
+    ORDER BY seat_number
+  `).all(
+    show.price_regular,
+    show.price_premium,
+    show.price_vip,
+    show.screen_id,
+    ...normalizedSeats,
+  );
+  if (seatDetails.length !== normalizedSeats.length) {
+    return res.status(400).json({ error: "One or more selected seats do not exist on this screen." });
+  }
+  const originalAmount = Number(seatDetails.reduce((total, seat) => total + seat.ticket_price, 0).toFixed(2));
   const insertBooking = db.prepare(`
     INSERT INTO bookings (
       show_id, customer_name, customer_email, total_amount,
-      original_amount, discount_amount, final_amount, coupon_id
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      original_amount, discount_amount, final_amount, coupon_id,
+      theatre_name, theatre_location, theatre_address, screen_name
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const insertSeat = db.prepare(`
-    INSERT INTO booked_seats (booking_id, show_id, seat_number) VALUES (?, ?, ?)
+    INSERT INTO booked_seats (booking_id, show_id, seat_number, seat_category, ticket_price)
+    VALUES (?, ?, ?, ?, ?)
   `);
 
   try {
@@ -427,8 +489,14 @@ app.post("/api/bookings", (req, res) => {
         amounts.discount_amount,
         amounts.final_amount,
         coupon?.id ?? null,
+        show.theatre_name,
+        show.theatre_location,
+        show.theatre_address,
+        show.screen_name,
       );
-      normalizedSeats.forEach((seat) => insertSeat.run(bookingId, showId, seat));
+      seatDetails.forEach((seat) =>
+        insertSeat.run(bookingId, showId, seat.seat_number, seat.seat_category, seat.ticket_price)
+      );
       if (coupon) {
         db.prepare(`
           INSERT INTO coupon_usages (
@@ -454,7 +522,8 @@ app.post("/api/bookings", (req, res) => {
     const booking = db.prepare(`
       SELECT b.id, b.show_id, b.customer_name, b.customer_email, b.total_amount, b.status, b.created_at,
              b.original_amount, b.discount_amount, b.final_amount, cu.code AS coupon_code,
-             s.show_time, s.ticket_price, m.title AS movie_title
+             s.show_time, s.ticket_price, m.title AS movie_title,
+             b.screen_name, b.theatre_name, b.theatre_location, b.theatre_address
       FROM bookings b
       JOIN shows s ON s.id = b.show_id
       JOIN movies m ON m.id = s.movie_id
@@ -462,7 +531,11 @@ app.post("/api/bookings", (req, res) => {
       WHERE b.id = ?
     `).get(result.bookingId);
 
-    res.status(201).json({ ...booking, seats: normalizedSeats.sort((a, b) => a - b) });
+    res.status(201).json({
+      ...booking,
+      seats: normalizedSeats.sort((a, b) => a - b),
+      seat_details: seatDetails,
+    });
   } catch (error) {
     if (error.code === "SQLITE_CONSTRAINT_UNIQUE") {
       return res.status(409).json({ error: "One or more selected seats have just been booked. Please choose again." });
@@ -481,6 +554,7 @@ app.get("/api/bookings", (req, res) => {
   const bookings = db.prepare(`
     SELECT b.id, b.total_amount, b.original_amount, b.discount_amount, b.final_amount,
            cu.code AS coupon_code, b.status, b.created_at, s.show_time, m.title AS movie_title,
+           b.screen_name, b.theatre_name, b.theatre_location, b.theatre_address,
            GROUP_CONCAT(bs.seat_number, ',') AS seats
     FROM bookings b
     JOIN shows s ON s.id = b.show_id
@@ -493,6 +567,10 @@ app.get("/api/bookings", (req, res) => {
   `).all(email).map((booking) => ({
     ...booking,
     seats: booking.seats.split(",").map(Number).sort((a, b) => a - b),
+    seat_details: db.prepare(`
+      SELECT seat_number, seat_category, ticket_price
+      FROM booked_seats WHERE booking_id = ? ORDER BY seat_number
+    `).all(booking.id),
   }));
 
   res.json(bookings);
@@ -556,6 +634,197 @@ function requireAdmin(req, res, next) {
 }
 
 app.use("/api/admin", requireAdmin);
+
+function validateTheatre(input) {
+  const theatre = {
+    name: typeof input.name === "string" ? input.name.trim() : "",
+    location: typeof input.location === "string" ? input.location.trim() : "",
+    address: typeof input.address === "string" ? input.address.trim() : "",
+  };
+  if (!theatre.name || theatre.name.length > 120) return { error: "Theatre name is required and must be 120 characters or fewer." };
+  if (!theatre.location || theatre.location.length > 120) return { error: "Location is required and must be 120 characters or fewer." };
+  if (!theatre.address || theatre.address.length > 300) return { error: "Address is required and must be 300 characters or fewer." };
+  return { theatre };
+}
+
+function validateScreen(input) {
+  const theatreId = parseId(input.theatre_id);
+  const name = typeof input.name === "string" ? input.name.trim() : "";
+  const capacity = input.capacity;
+  if (!theatreId) return { error: "Select a valid theatre." };
+  if (!name || name.length > 80) return { error: "Screen name is required and must be 80 characters or fewer." };
+  if (!Number.isInteger(capacity) || capacity < 1 || capacity > 300) {
+    return { error: "Screen capacity must be a whole number between 1 and 300." };
+  }
+  return { screen: { theatre_id: theatreId, name, capacity } };
+}
+
+function insertScreenSeats(screenId, capacity) {
+  const regularEnd = Math.ceil(capacity * 0.6);
+  const premiumEnd = Math.ceil(capacity * 0.85);
+  const insertSeat = db.prepare(`
+    INSERT INTO screen_seats (screen_id, seat_number, category) VALUES (?, ?, ?)
+  `);
+  const createSeats = db.transaction(() => {
+    for (let seatNumber = 1; seatNumber <= capacity; seatNumber += 1) {
+      const category = seatNumber <= regularEnd ? "Regular" : seatNumber <= premiumEnd ? "Premium" : "VIP";
+      insertSeat.run(screenId, seatNumber, category);
+    }
+  });
+  createSeats();
+}
+
+app.get("/api/admin/theatres", (req, res) => {
+  const theatres = db.prepare(`
+    SELECT t.*, COUNT(sc.id) AS screen_count
+    FROM theatres t LEFT JOIN screens sc ON sc.theatre_id = t.id
+    GROUP BY t.id ORDER BY t.name, t.id
+  `).all();
+  res.json(theatres);
+});
+
+app.post("/api/admin/theatres", (req, res) => {
+  const result = validateTheatre(req.body || {});
+  if (result.error) return res.status(400).json({ error: result.error });
+  const { lastInsertRowid } = db.prepare(`
+    INSERT INTO theatres (name, location, address) VALUES (@name, @location, @address)
+  `).run(result.theatre);
+  res.status(201).json(db.prepare("SELECT * FROM theatres WHERE id = ?").get(lastInsertRowid));
+});
+
+app.put("/api/admin/theatres/:id", (req, res) => {
+  const id = parseId(req.params.id);
+  if (!id) return res.status(400).json({ error: "Theatre ID must be a positive integer." });
+  if (!db.prepare("SELECT id FROM theatres WHERE id = ?").get(id)) {
+    return res.status(404).json({ error: "Theatre not found." });
+  }
+  const result = validateTheatre(req.body || {});
+  if (result.error) return res.status(400).json({ error: result.error });
+  db.prepare(`
+    UPDATE theatres SET name = @name, location = @location, address = @address WHERE id = @id
+  `).run({ ...result.theatre, id });
+  res.json(db.prepare("SELECT * FROM theatres WHERE id = ?").get(id));
+});
+
+app.delete("/api/admin/theatres/:id", (req, res) => {
+  const id = parseId(req.params.id);
+  if (!id) return res.status(400).json({ error: "Theatre ID must be a positive integer." });
+  if (!db.prepare("SELECT id FROM theatres WHERE id = ?").get(id)) {
+    return res.status(404).json({ error: "Theatre not found." });
+  }
+  const bookingCount = db.prepare(`
+    SELECT COUNT(b.id) AS count
+    FROM bookings b
+    JOIN shows s ON s.id = b.show_id
+    JOIN screens sc ON sc.id = s.screen_id
+    WHERE sc.theatre_id = ?
+  `).get(id).count;
+  if (bookingCount) return res.status(409).json({ error: "This theatre has customer bookings and cannot be deleted." });
+  db.transaction(() => {
+    db.prepare(`
+      DELETE FROM shows WHERE screen_id IN (SELECT id FROM screens WHERE theatre_id = ?)
+    `).run(id);
+    db.prepare("DELETE FROM theatres WHERE id = ?").run(id);
+  })();
+  res.status(204).end();
+});
+
+app.get("/api/admin/screens", (req, res) => {
+  const theatreId = req.query.theatreId === undefined ? null : parseId(req.query.theatreId);
+  if (req.query.theatreId !== undefined && !theatreId) {
+    return res.status(400).json({ error: "Theatre ID must be a positive integer." });
+  }
+  const screens = db.prepare(`
+    SELECT sc.id, sc.theatre_id, sc.name, sc.capacity, t.name AS theatre_name,
+           COUNT(DISTINCT s.id) AS show_count, COUNT(DISTINCT bs.id) AS booked_seats
+    FROM screens sc
+    JOIN theatres t ON t.id = sc.theatre_id
+    LEFT JOIN shows s ON s.screen_id = sc.id
+    LEFT JOIN booked_seats bs ON bs.show_id = s.id
+    WHERE (? IS NULL OR sc.theatre_id = ?)
+    GROUP BY sc.id ORDER BY t.name, sc.name
+  `).all(theatreId, theatreId);
+  res.json(screens);
+});
+
+app.post("/api/admin/screens", (req, res) => {
+  const result = validateScreen(req.body || {});
+  if (result.error) return res.status(400).json({ error: result.error });
+  if (!db.prepare("SELECT id FROM theatres WHERE id = ?").get(result.screen.theatre_id)) {
+    return res.status(404).json({ error: "Theatre not found." });
+  }
+  try {
+    const { lastInsertRowid } = db.prepare(`
+      INSERT INTO screens (theatre_id, name, capacity) VALUES (@theatre_id, @name, @capacity)
+    `).run(result.screen);
+    insertScreenSeats(Number(lastInsertRowid), result.screen.capacity);
+    res.status(201).json(db.prepare(`
+      SELECT sc.*, t.name AS theatre_name FROM screens sc
+      JOIN theatres t ON t.id = sc.theatre_id WHERE sc.id = ?
+    `).get(lastInsertRowid));
+  } catch (error) {
+    if (error.code === "SQLITE_CONSTRAINT_UNIQUE") {
+      return res.status(409).json({ error: "A screen with this name already exists in the theatre." });
+    }
+    throw error;
+  }
+});
+
+app.put("/api/admin/screens/:id", (req, res) => {
+  const id = parseId(req.params.id);
+  if (!id) return res.status(400).json({ error: "Screen ID must be a positive integer." });
+  const existingScreen = db.prepare("SELECT * FROM screens WHERE id = ?").get(id);
+  if (!existingScreen) return res.status(404).json({ error: "Screen not found." });
+  const result = validateScreen(req.body || {});
+  if (result.error) return res.status(400).json({ error: result.error });
+  if (!db.prepare("SELECT id FROM theatres WHERE id = ?").get(result.screen.theatre_id)) {
+    return res.status(404).json({ error: "Theatre not found." });
+  }
+  const highestBookedSeat = db.prepare(`
+    SELECT MAX(bs.seat_number) AS seat_number
+    FROM booked_seats bs JOIN shows s ON s.id = bs.show_id WHERE s.screen_id = ?
+  `).get(id).seat_number;
+  if (highestBookedSeat && highestBookedSeat > result.screen.capacity) {
+    return res.status(409).json({ error: "Capacity cannot be lower than an already booked seat number." });
+  }
+  try {
+    db.transaction(() => {
+      db.prepare(`
+        UPDATE screens SET theatre_id = @theatre_id, name = @name, capacity = @capacity WHERE id = @id
+      `).run({ ...result.screen, id });
+      db.prepare("DELETE FROM screen_seats WHERE screen_id = ?").run(id);
+      insertScreenSeats(id, result.screen.capacity);
+    })();
+    res.json(db.prepare(`
+      SELECT sc.*, t.name AS theatre_name FROM screens sc
+      JOIN theatres t ON t.id = sc.theatre_id WHERE sc.id = ?
+    `).get(id));
+  } catch (error) {
+    if (error.code === "SQLITE_CONSTRAINT_UNIQUE") {
+      return res.status(409).json({ error: "A screen with this name already exists in the theatre." });
+    }
+    throw error;
+  }
+});
+
+app.delete("/api/admin/screens/:id", (req, res) => {
+  const id = parseId(req.params.id);
+  if (!id) return res.status(400).json({ error: "Screen ID must be a positive integer." });
+  if (!db.prepare("SELECT id FROM screens WHERE id = ?").get(id)) {
+    return res.status(404).json({ error: "Screen not found." });
+  }
+  if (db.prepare(`
+    SELECT b.id FROM bookings b JOIN shows s ON s.id = b.show_id
+    WHERE s.screen_id = ? LIMIT 1
+  `).get(id)) {
+    return res.status(409).json({ error: "This screen has customer bookings and cannot be deleted." });
+  }
+  db.transaction(() => {
+    db.prepare("DELETE FROM shows WHERE screen_id = ?").run(id);
+    db.prepare("DELETE FROM screens WHERE id = ?").run(id);
+  })();
+  res.status(204).end();
+});
 
 function validateCoupon(input) {
   const code = normalizeCouponCode(input.code);
@@ -702,31 +971,67 @@ function validateMovie(input) {
 
 function validateShow(input) {
   const movieId = parseId(input.movie_id);
-  const ticketPrice = input.ticket_price;
+  const screenId = input.screen_id === undefined ? null : parseId(input.screen_id);
+  const legacyPrice = input.ticket_price;
+  const prices = {
+    price_regular: input.price_regular === undefined ? legacyPrice : input.price_regular,
+    price_premium: input.price_premium === undefined ? legacyPrice : input.price_premium,
+    price_vip: input.price_vip === undefined ? legacyPrice : input.price_vip,
+  };
   const showTime = typeof input.show_time === "string" ? input.show_time.trim() : "";
 
   if (!movieId) return { error: "Select a valid movie." };
+  if (input.screen_id !== undefined && !screenId) return { error: "Select a valid screen." };
   if (!showTime || showTime.length > 64 || !Number.isFinite(Date.parse(showTime))) {
     return { error: "Enter a valid show date and time." };
   }
-  if (!Number.isFinite(ticketPrice) || ticketPrice <= 0 || ticketPrice > 10000) {
-    return { error: "Ticket price must be greater than 0 and no more than 10000." };
+  if (Object.values(prices).some((price) => !Number.isFinite(price) || price <= 0 || price > 10000)) {
+    return { error: "Each seat category price must be greater than 0 and no more than 10000." };
   }
 
-  return { show: { movie_id: movieId, show_time: new Date(showTime).toISOString(), ticket_price: ticketPrice } };
+  return {
+    show: {
+      movie_id: movieId,
+      show_time: new Date(showTime).toISOString(),
+      screen_id: screenId,
+      ticket_price: prices.price_regular,
+      ...prices,
+    },
+  };
 }
 
 const adminShowsSelect = `
-  SELECT s.id, s.movie_id, s.show_time, s.ticket_price, m.title AS movie_title,
-         COUNT(bs.id) AS booked_seats, 40 - COUNT(bs.id) AS available_seats
+  SELECT s.id, s.movie_id, s.show_time, s.ticket_price, s.price_regular, s.price_premium, s.price_vip,
+         s.screen_id, sc.name AS screen_name, sc.capacity AS total_seats,
+         sc.theatre_id, t.name AS theatre_name, t.location AS theatre_location,
+         m.title AS movie_title, COUNT(bs.id) AS booked_seats,
+         sc.capacity - COUNT(bs.id) AS available_seats
   FROM shows s
   JOIN movies m ON m.id = s.movie_id
+  JOIN screens sc ON sc.id = s.screen_id
+  JOIN theatres t ON t.id = sc.theatre_id
   LEFT JOIN booked_seats bs ON bs.show_id = s.id
 `;
 const adminShowsQuery = `${adminShowsSelect} GROUP BY s.id ORDER BY s.show_time`;
 
 function getAdminShow(showId) {
   return db.prepare(`${adminShowsSelect} WHERE s.id = ? GROUP BY s.id`).get(showId);
+}
+
+function findShowConflict(show, movieDuration, excludeShowId = null) {
+  const start = Date.parse(show.show_time);
+  const end = start + movieDuration * 60 * 1000;
+  const conflicts = db.prepare(`
+    SELECT s.id, s.show_time, m.duration
+    FROM shows s
+    JOIN movies m ON m.id = s.movie_id
+    WHERE s.screen_id = ? AND (? IS NULL OR s.id != ?)
+  `).all(show.screen_id, excludeShowId, excludeShowId);
+  return conflicts.some((conflict) => {
+    const conflictStart = Date.parse(conflict.show_time);
+    const conflictEnd = conflictStart + conflict.duration * 60 * 1000;
+    return start < conflictEnd && conflictStart < end;
+  });
 }
 
 app.get("/api/admin/dashboard", (req, res) => {
@@ -737,7 +1042,8 @@ app.get("/api/admin/dashboard", (req, res) => {
       (SELECT COUNT(*) FROM bookings) AS total_bookings,
       (SELECT COALESCE(SUM(total_amount), 0) FROM bookings) AS total_revenue,
       (SELECT COUNT(*) FROM booked_seats) AS booked_seats,
-      (SELECT COUNT(*) FROM shows) * 40 - (SELECT COUNT(*) FROM booked_seats) AS available_seats
+      (SELECT COALESCE(SUM(sc.capacity), 0) FROM shows s JOIN screens sc ON sc.id = s.screen_id) -
+        (SELECT COUNT(*) FROM booked_seats) AS available_seats
   `).get();
   const shows = db.prepare(adminShowsQuery).all();
   res.json({ ...totals, shows });
@@ -812,12 +1118,27 @@ app.post("/api/admin/shows", (req, res) => {
   if (!db.prepare("SELECT id FROM movies WHERE id = ?").get(result.show.movie_id)) {
     return res.status(404).json({ error: "Movie not found." });
   }
-
-  const { lastInsertRowid } = db.prepare(`
-    INSERT INTO shows (movie_id, show_time, ticket_price)
-    VALUES (@movie_id, @show_time, @ticket_price)
-  `).run(result.show);
-  res.status(201).json(getAdminShow(Number(lastInsertRowid)));
+  if (!result.show.screen_id) {
+    result.show.screen_id = db.prepare("SELECT id FROM screens ORDER BY id LIMIT 1").get()?.id;
+  }
+  if (!result.show.screen_id || !db.prepare("SELECT id FROM screens WHERE id = ?").get(result.show.screen_id)) {
+    return res.status(404).json({ error: "Screen not found." });
+  }
+  const duration = db.prepare("SELECT duration FROM movies WHERE id = ?").get(result.show.movie_id).duration;
+  const createShow = db.transaction(() => {
+    if (findShowConflict(result.show, duration)) return { conflict: true };
+    const { lastInsertRowid } = db.prepare(`
+      INSERT INTO shows (
+        movie_id, show_time, ticket_price, screen_id, price_regular, price_premium, price_vip
+      ) VALUES (
+        @movie_id, @show_time, @ticket_price, @screen_id, @price_regular, @price_premium, @price_vip
+      )
+    `).run(result.show);
+    return { showId: Number(lastInsertRowid) };
+  });
+  const created = createShow();
+  if (created.conflict) return res.status(409).json({ error: "This show overlaps another show on the selected screen." });
+  res.status(201).json(getAdminShow(created.showId));
 });
 
 app.put("/api/admin/shows/:id", (req, res) => {
@@ -834,11 +1155,23 @@ app.put("/api/admin/shows/:id", (req, res) => {
   if (!db.prepare("SELECT id FROM movies WHERE id = ?").get(result.show.movie_id)) {
     return res.status(404).json({ error: "Movie not found." });
   }
-
-  db.prepare(`
-    UPDATE shows SET movie_id = @movie_id, show_time = @show_time, ticket_price = @ticket_price
-    WHERE id = @id
-  `).run({ ...result.show, id });
+  if (!result.show.screen_id) result.show.screen_id = db.prepare("SELECT screen_id FROM shows WHERE id = ?").get(id).screen_id;
+  if (!db.prepare("SELECT id FROM screens WHERE id = ?").get(result.show.screen_id)) {
+    return res.status(404).json({ error: "Screen not found." });
+  }
+  const duration = db.prepare("SELECT duration FROM movies WHERE id = ?").get(result.show.movie_id).duration;
+  const updateShow = db.transaction(() => {
+    if (findShowConflict(result.show, duration, id)) return false;
+    db.prepare(`
+      UPDATE shows
+      SET movie_id = @movie_id, show_time = @show_time, ticket_price = @ticket_price,
+          screen_id = @screen_id, price_regular = @price_regular,
+          price_premium = @price_premium, price_vip = @price_vip
+      WHERE id = @id
+    `).run({ ...result.show, id });
+    return true;
+  });
+  if (!updateShow()) return res.status(409).json({ error: "This show overlaps another show on the selected screen." });
   res.json(getAdminShow(id));
 });
 
@@ -860,7 +1193,8 @@ app.get("/api/admin/bookings", (req, res) => {
   const bookings = db.prepare(`
     SELECT b.id, b.customer_name, b.customer_email, b.total_amount, b.original_amount,
            b.discount_amount, b.final_amount, cu.code AS coupon_code, b.created_at,
-           s.show_time, m.title AS movie_title,
+           s.show_time, m.title AS movie_title, b.screen_name,
+           b.theatre_name, b.theatre_location, b.theatre_address,
            GROUP_CONCAT(bs.seat_number, ',') AS seats
     FROM bookings b
     JOIN shows s ON s.id = b.show_id
@@ -872,6 +1206,10 @@ app.get("/api/admin/bookings", (req, res) => {
   `).all().map((booking) => ({
     ...booking,
     seats: booking.seats.split(",").map(Number).sort((a, b) => a - b),
+    seat_details: db.prepare(`
+      SELECT seat_number, seat_category, ticket_price
+      FROM booked_seats WHERE booking_id = ? ORDER BY seat_number
+    `).all(booking.id),
   }));
   res.json(bookings);
 });
@@ -904,7 +1242,8 @@ app.post("/api/admin/tickets/verify", (req, res) => {
   if (!bookingId) return res.status(400).json({ error: "Enter a valid MovieBook QR code or booking ID." });
 
   const booking = db.prepare(`
-    SELECT b.id, b.status, b.total_amount, s.show_time, m.title AS movie_title
+    SELECT b.id, b.status, b.total_amount, s.show_time, m.title AS movie_title,
+           b.screen_name, b.theatre_name, b.theatre_location, b.theatre_address
     FROM bookings b
     JOIN shows s ON s.id = b.show_id
     JOIN movies m ON m.id = s.movie_id
@@ -915,10 +1254,12 @@ app.post("/api/admin/tickets/verify", (req, res) => {
     return res.status(409).json({ error: "This ticket is cancelled and is not valid." });
   }
 
-  const seats = db.prepare(`
-    SELECT seat_number FROM booked_seats WHERE booking_id = ? ORDER BY seat_number
-  `).all(bookingId).map((row) => row.seat_number);
-  res.json({ valid: true, booking: { ...booking, seats } });
+  const seatDetails = db.prepare(`
+    SELECT seat_number, seat_category, ticket_price
+    FROM booked_seats WHERE booking_id = ? ORDER BY seat_number
+  `).all(bookingId);
+  const seats = seatDetails.map((seat) => seat.seat_number);
+  res.json({ valid: true, booking: { ...booking, seats, seat_details: seatDetails } });
 });
 
 app.use((error, req, res, next) => {

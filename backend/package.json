@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "test": "node --test ../tests/test_admin.test.js ../tests/test_bookings.test.js ../tests/test_coupons.test.js ../tests/test_database_migrations.test.js ../tests/test_movies.test.js ../tests/test_recommendations.test.js ../tests/test_watchlist.test.js"
+    "test": "node --test ../tests/test_admin.test.js ../tests/test_bookings.test.js ../tests/test_coupons.test.js ../tests/test_database_migrations.test.js ../tests/test_movies.test.js ../tests/test_recommendations.test.js ../tests/test_theatres_pricing.test.js ../tests/test_watchlist.test.js"
   },
   "dependencies": {
     "better-sqlite3": "^12.2.0",

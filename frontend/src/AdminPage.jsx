@@ -4,22 +4,29 @@ import {
   deleteAdminCoupon,
   deleteAdminReview,
   deleteAdminShow,
+  deleteAdminScreen,
+  deleteAdminTheatre,
   getAdminBookings,
   getAdminCoupons,
   getAdminDashboard,
   getAdminMovies,
   getAdminReviews,
+  getAdminScreens,
   getAdminShows,
+  getAdminTheatres,
   loginAdmin,
   saveAdminMovie,
   saveAdminCoupon,
   saveAdminShow,
+  saveAdminScreen,
+  saveAdminTheatre,
   verifyAdminTicket,
 } from "./api";
 
 const sections = [
   { id: "overview", label: "Overview" },
   { id: "movies", label: "Movies" },
+  { id: "theatres", label: "Theatres & screens" },
   { id: "shows", label: "Shows" },
   { id: "coupons", label: "Coupons" },
   { id: "bookings", label: "Bookings" },
@@ -154,11 +161,14 @@ function MovieForm({ movie, onSave, onCancel, saving, error }) {
   );
 }
 
-function ShowForm({ show, movies, onSave, onCancel, saving, error }) {
+function ShowForm({ show, movies, screens, onSave, onCancel, saving, error }) {
   const [form, setForm] = useState(() => ({
     movie_id: show?.movie_id || movies[0]?.id || "",
+    screen_id: show?.screen_id || screens[0]?.id || "",
     show_time: localDateTime(show?.show_time),
-    ticket_price: show?.ticket_price ?? "",
+    price_regular: show?.price_regular ?? show?.ticket_price ?? "",
+    price_premium: show?.price_premium ?? show?.ticket_price ?? "",
+    price_vip: show?.price_vip ?? show?.ticket_price ?? "",
   }));
 
   function update(field, value) {
@@ -169,8 +179,11 @@ function ShowForm({ show, movies, onSave, onCancel, saving, error }) {
     event.preventDefault();
     onSave({
       movie_id: Number(form.movie_id),
+      screen_id: Number(form.screen_id),
       show_time: form.show_time,
-      ticket_price: Number(form.ticket_price),
+      price_regular: Number(form.price_regular),
+      price_premium: Number(form.price_premium),
+      price_vip: Number(form.price_vip),
     });
   }
 
@@ -189,13 +202,96 @@ function ShowForm({ show, movies, onSave, onCancel, saving, error }) {
           <input id="show-time" className="form-control" type="datetime-local" value={form.show_time} onChange={(event) => update("show_time", event.target.value)} required />
         </div>
         <div className="col-md-4">
-          <label className="form-label" htmlFor="show-price">Ticket price ($)</label>
-          <input id="show-price" className="form-control" type="number" min="0.01" max="10000" step="0.01" value={form.ticket_price} onChange={(event) => update("ticket_price", event.target.value)} required />
+          <label className="form-label" htmlFor="show-screen">Theatre screen</label>
+          <select id="show-screen" className="form-select" value={form.screen_id} onChange={(event) => update("screen_id", event.target.value)} required>
+            {screens.map((screen) => <option value={screen.id} key={screen.id}>{screen.theatre_name} · {screen.name}</option>)}
+          </select>
+        </div>
+        {["regular", "premium", "vip"].map((category) => (
+          <div className="col-md-4" key={category}>
+            <label className="form-label" htmlFor={`show-price-${category}`}>{category[0].toUpperCase() + category.slice(1)} price ($)</label>
+            <input id={`show-price-${category}`} className="form-control" type="number" min="0.01" max="10000" step="0.01" value={form[`price_${category}`]} onChange={(event) => update(`price_${category}`, event.target.value)} required />
+          </div>
+        ))}
+      </div>
+      {error && <div className="alert alert-danger mt-3 mb-0">{error}</div>}
+      <div className="d-flex gap-2 mt-3">
+        <button className="btn btn-primary" type="submit" disabled={saving || movies.length === 0 || screens.length === 0}>{saving ? "Saving…" : "Save show"}</button>
+        <button className="btn btn-outline-secondary" type="button" onClick={onCancel} disabled={saving}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+function TheatreForm({ theatre, onSave, onCancel, saving, error }) {
+  const [form, setForm] = useState(() => ({
+    name: theatre?.name || "",
+    location: theatre?.location || "",
+    address: theatre?.address || "",
+  }));
+  function update(field, value) {
+    setForm((current) => ({ ...current, [field]: value }));
+  }
+  return (
+    <form className="admin-edit-form" onSubmit={(event) => { event.preventDefault(); onSave(form); }}>
+      <h2 className="h5 fw-bold">{theatre ? "Edit theatre" : "Add a theatre"}</h2>
+      <div className="row g-3">
+        <div className="col-md-4">
+          <label className="form-label" htmlFor="theatre-name">Theatre name</label>
+          <input id="theatre-name" className="form-control" value={form.name} maxLength="120" onChange={(event) => update("name", event.target.value)} required />
+        </div>
+        <div className="col-md-4">
+          <label className="form-label" htmlFor="theatre-location">Location</label>
+          <input id="theatre-location" className="form-control" value={form.location} maxLength="120" onChange={(event) => update("location", event.target.value)} required />
+        </div>
+        <div className="col-md-4">
+          <label className="form-label" htmlFor="theatre-address">Address</label>
+          <input id="theatre-address" className="form-control" value={form.address} maxLength="300" onChange={(event) => update("address", event.target.value)} required />
         </div>
       </div>
       {error && <div className="alert alert-danger mt-3 mb-0">{error}</div>}
       <div className="d-flex gap-2 mt-3">
-        <button className="btn btn-primary" type="submit" disabled={saving || movies.length === 0}>{saving ? "Saving…" : "Save show"}</button>
+        <button className="btn btn-primary" type="submit" disabled={saving}>{saving ? "Saving…" : "Save theatre"}</button>
+        <button className="btn btn-outline-secondary" type="button" onClick={onCancel} disabled={saving}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+function ScreenForm({ screen, theatres, onSave, onCancel, saving, error }) {
+  const [form, setForm] = useState(() => ({
+    theatre_id: screen?.theatre_id || theatres[0]?.id || "",
+    name: screen?.name || "",
+    capacity: screen?.capacity || 40,
+  }));
+  function update(field, value) {
+    setForm((current) => ({ ...current, [field]: value }));
+  }
+  return (
+    <form className="admin-edit-form" onSubmit={(event) => {
+      event.preventDefault();
+      onSave({ ...form, theatre_id: Number(form.theatre_id), capacity: Number(form.capacity) });
+    }}>
+      <h2 className="h5 fw-bold">{screen ? "Edit screen" : "Add a screen"}</h2>
+      <div className="row g-3">
+        <div className="col-md-4">
+          <label className="form-label" htmlFor="screen-theatre">Theatre</label>
+          <select id="screen-theatre" className="form-select" value={form.theatre_id} onChange={(event) => update("theatre_id", event.target.value)} required>
+            {theatres.map((theatre) => <option value={theatre.id} key={theatre.id}>{theatre.name}</option>)}
+          </select>
+        </div>
+        <div className="col-md-4">
+          <label className="form-label" htmlFor="screen-name">Screen name</label>
+          <input id="screen-name" className="form-control" value={form.name} maxLength="80" onChange={(event) => update("name", event.target.value)} required />
+        </div>
+        <div className="col-md-4">
+          <label className="form-label" htmlFor="screen-capacity">Seating capacity</label>
+          <input id="screen-capacity" className="form-control" type="number" min="1" max="300" step="1" value={form.capacity} onChange={(event) => update("capacity", event.target.value)} required />
+        </div>
+      </div>
+      {error && <div className="alert alert-danger mt-3 mb-0">{error}</div>}
+      <div className="d-flex gap-2 mt-3">
+        <button className="btn btn-primary" type="submit" disabled={saving || !theatres.length}>{saving ? "Saving…" : "Save screen"}</button>
         <button className="btn btn-outline-secondary" type="button" onClick={onCancel} disabled={saving}>Cancel</button>
       </div>
     </form>
@@ -278,6 +374,10 @@ function AdminPage() {
   const [editingMovie, setEditingMovie] = useState(null);
   const [showFormOpen, setShowFormOpen] = useState(false);
   const [editingShow, setEditingShow] = useState(null);
+  const [theatreFormOpen, setTheatreFormOpen] = useState(false);
+  const [editingTheatre, setEditingTheatre] = useState(null);
+  const [screenFormOpen, setScreenFormOpen] = useState(false);
+  const [editingScreen, setEditingScreen] = useState(null);
   const [couponFormOpen, setCouponFormOpen] = useState(false);
   const [editingCoupon, setEditingCoupon] = useState(null);
 
@@ -287,6 +387,7 @@ function AdminPage() {
     const loaders = {
       overview: getAdminDashboard,
       movies: getAdminMovies,
+      theatres: getAdminTheatres,
       shows: getAdminShows,
       coupons: getAdminCoupons,
       bookings: getAdminBookings,
@@ -377,6 +478,62 @@ function AdminPage() {
     }
   }
 
+  async function saveTheatre(theatre) {
+    setSaving(true);
+    setActionError("");
+    try {
+      await saveAdminTheatre(theatre, editingTheatre?.id);
+      setTheatreFormOpen(false);
+      setEditingTheatre(null);
+      setNotice(editingTheatre ? "Theatre updated." : "Theatre added.");
+      setRefresh((value) => value + 1);
+    } catch (error) {
+      setActionError(error.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function removeTheatre(theatre) {
+    if (!window.confirm(`Delete "${theatre.name}" and its screens?`)) return;
+    setActionError("");
+    try {
+      await deleteAdminTheatre(theatre.id);
+      setNotice("Theatre deleted.");
+      setRefresh((value) => value + 1);
+    } catch (error) {
+      setActionError(error.message);
+    }
+  }
+
+  async function saveScreen(screen) {
+    setSaving(true);
+    setActionError("");
+    try {
+      await saveAdminScreen(screen, editingScreen?.id);
+      setScreenFormOpen(false);
+      setEditingScreen(null);
+      setNotice(editingScreen ? "Screen updated." : "Screen added.");
+      setRefresh((value) => value + 1);
+    } catch (error) {
+      setActionError(error.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function removeScreen(screen) {
+    if (!window.confirm(`Delete "${screen.name}"?`)) return;
+    setActionError("");
+    try {
+      await deleteAdminScreen(screen.id);
+      setNotice("Screen deleted.");
+      setRefresh((value) => value + 1);
+    } catch (error) {
+      setActionError(error.message);
+    }
+  }
+
   async function removeReview(review) {
     if (!window.confirm(`Remove this ${review.rating}-star review of "${review.movie_title}"?`)) return;
     setActionError("");
@@ -427,6 +584,10 @@ function AdminPage() {
     setEditingMovie(null);
     setShowFormOpen(false);
     setEditingShow(null);
+    setTheatreFormOpen(false);
+    setEditingTheatre(null);
+    setScreenFormOpen(false);
+    setEditingScreen(null);
     setCouponFormOpen(false);
     setEditingCoupon(null);
   }
@@ -476,6 +637,28 @@ function AdminPage() {
             onDelete={removeMovie}
           />
         </section>
+      )}
+      {!loading && !loadError && activeSection === "theatres" && Array.isArray(data) && (
+        <TheatresSection
+          theatres={data}
+          refresh={refresh}
+          theatreFormOpen={theatreFormOpen}
+          editingTheatre={editingTheatre}
+          onAddTheatre={() => { setEditingTheatre(null); setTheatreFormOpen(true); setActionError(""); }}
+          onEditTheatre={(theatre) => { setEditingTheatre(theatre); setTheatreFormOpen(true); setActionError(""); }}
+          onSaveTheatre={saveTheatre}
+          onDeleteTheatre={removeTheatre}
+          onCancelTheatre={() => { setTheatreFormOpen(false); setEditingTheatre(null); setActionError(""); }}
+          screenFormOpen={screenFormOpen}
+          editingScreen={editingScreen}
+          onAddScreen={() => { setEditingScreen(null); setScreenFormOpen(true); setActionError(""); }}
+          onEditScreen={(screen) => { setEditingScreen(screen); setScreenFormOpen(true); setActionError(""); }}
+          onSaveScreen={saveScreen}
+          onDeleteScreen={removeScreen}
+          onCancelScreen={() => { setScreenFormOpen(false); setEditingScreen(null); setActionError(""); }}
+          saving={saving}
+          error={actionError}
+        />
       )}
       {!loading && !loadError && activeSection === "shows" && Array.isArray(data) && (
         <ShowsSection
@@ -540,6 +723,80 @@ function Overview({ dashboard }) {
   );
 }
 
+function TheatresSection({
+  theatres,
+  refresh,
+  theatreFormOpen,
+  editingTheatre,
+  onAddTheatre,
+  onEditTheatre,
+  onSaveTheatre,
+  onDeleteTheatre,
+  onCancelTheatre,
+  screenFormOpen,
+  editingScreen,
+  onAddScreen,
+  onEditScreen,
+  onSaveScreen,
+  onDeleteScreen,
+  onCancelScreen,
+  saving,
+  error,
+}) {
+  const [screens, setScreens] = useState([]);
+  const [loadError, setLoadError] = useState("");
+  useEffect(() => {
+    let active = true;
+    getAdminScreens()
+      .then((result) => active && setScreens(result))
+      .catch((requestError) => active && setLoadError(requestError.message));
+    return () => { active = false; };
+  }, [refresh]);
+
+  return (
+    <section className="mt-4">
+      <div className="admin-section-heading">
+        <div><h2 className="h4 fw-bold mb-1">Theatres</h2><p className="text-secondary mb-0">Manage theatre details and their screening rooms.</p></div>
+        <button className="btn btn-primary" type="button" onClick={onAddTheatre}>Add theatre</button>
+      </div>
+      {theatreFormOpen && <TheatreForm key={editingTheatre?.id || "new"} theatre={editingTheatre} onSave={onSaveTheatre} onCancel={onCancelTheatre} saving={saving} error={error} />}
+      {!theatres.length ? <p className="text-secondary mt-4">No theatres have been added.</p> : (
+        <div className="table-responsive admin-table-wrap mt-4">
+          <table className="table align-middle mb-0">
+            <thead><tr><th>Theatre</th><th>Location</th><th>Address</th><th>Screens</th><th>Actions</th></tr></thead>
+            <tbody>{theatres.map((theatre) => (
+              <tr key={theatre.id}>
+                <td className="fw-semibold">{theatre.name}</td><td>{theatre.location}</td><td>{theatre.address}</td><td>{theatre.screen_count}</td>
+                <td><div className="d-flex gap-2"><button className="btn btn-sm btn-outline-primary" type="button" onClick={() => onEditTheatre(theatre)}>Edit</button><button className="btn btn-sm btn-outline-danger" type="button" onClick={() => onDeleteTheatre(theatre)}>Delete</button></div></td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )}
+
+      <div className="admin-section-heading mt-5">
+        <div><h2 className="h4 fw-bold mb-1">Screens</h2><p className="text-secondary mb-0">Set screen names and seating capacity.</p></div>
+        <button className="btn btn-primary" type="button" onClick={onAddScreen} disabled={!theatres.length}>Add screen</button>
+      </div>
+      {loadError && <div className="alert alert-danger mt-3">{loadError}</div>}
+      {screenFormOpen && <ScreenForm key={editingScreen?.id || "new"} screen={editingScreen} theatres={theatres} onSave={onSaveScreen} onCancel={onCancelScreen} saving={saving} error={error} />}
+      {!screens.length ? <p className="text-secondary mt-4">No screens have been added.</p> : (
+        <div className="table-responsive admin-table-wrap mt-4">
+          <table className="table align-middle mb-0">
+            <thead><tr><th>Theatre</th><th>Screen</th><th>Capacity</th><th>Shows</th><th>Actions</th></tr></thead>
+            <tbody>{screens.map((screen) => (
+              <tr key={screen.id}>
+                <td>{screen.theatre_name}</td><td className="fw-semibold">{screen.name}</td><td>{screen.capacity}</td><td>{screen.show_count}</td>
+                <td><div className="d-flex gap-2"><button className="btn btn-sm btn-outline-primary" type="button" onClick={() => onEditScreen(screen)}>Edit</button><button className="btn btn-sm btn-outline-danger" type="button" onClick={() => onDeleteScreen(screen)}>Delete</button></div></td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function TicketVerification() {
   const [qrCode, setQrCode] = useState("");
   const [ticket, setTicket] = useState(null);
@@ -577,7 +834,11 @@ function TicketVerification() {
         <div className="alert alert-success mt-3" role="status">
           <strong>Valid ticket</strong>
           <div>{ticket.movie_title} · {displayDate(ticket.show_time)}</div>
+          <div>{ticket.theatre_name} · {ticket.screen_name}</div>
           <div>Booking #{ticket.id} · Seats: {ticket.seats.join(", ") || "None"}</div>
+          {ticket.seat_details?.map((seat) => (
+            <div key={seat.seat_number}>Seat {seat.seat_number} · {seat.seat_category} · {formatCurrency(seat.ticket_price)}</div>
+          ))}
           <div>Total: {formatCurrency(ticket.total_amount)}</div>
         </div>
       )}
@@ -610,12 +871,13 @@ function ShowTable({ shows, onEdit, onDelete }) {
   return (
     <div className="table-responsive admin-table-wrap">
       <table className="table align-middle mb-0">
-        <thead><tr><th>Movie</th><th>Date and time</th><th>Price</th><th>Booked</th><th>Available</th>{onEdit && <th>Actions</th>}</tr></thead>
+        <thead><tr><th>Movie</th><th>Theatre / screen</th><th>Date and time</th><th>Category prices</th><th>Booked</th><th>Available</th>{onEdit && <th>Actions</th>}</tr></thead>
         <tbody>
           {shows.map((show) => (
             <tr key={show.id}>
-              <td className="fw-semibold">{show.movie_title}</td><td>{displayDate(show.show_time)}</td>
-              <td>{formatCurrency(show.ticket_price)}</td><td>{show.booked_seats}</td><td>{show.available_seats}</td>
+              <td className="fw-semibold">{show.movie_title}</td><td>{show.theatre_name} · {show.screen_name}</td><td>{displayDate(show.show_time)}</td>
+              <td><small>Regular {formatCurrency(show.price_regular)}<br />Premium {formatCurrency(show.price_premium)}<br />VIP {formatCurrency(show.price_vip)}</small></td>
+              <td>{show.booked_seats}</td><td>{show.available_seats}</td>
               {onEdit && <td><div className="d-flex gap-2"><button className="btn btn-sm btn-outline-primary" type="button" onClick={() => onEdit(show)} disabled={show.booked_seats > 0} title={show.booked_seats > 0 ? "Shows with bookings cannot be edited." : undefined}>Edit</button><button className="btn btn-sm btn-outline-danger" type="button" onClick={() => onDelete(show)}>Delete</button></div></td>}
             </tr>
           ))}
@@ -627,12 +889,17 @@ function ShowTable({ shows, onEdit, onDelete }) {
 
 function ShowsSection({ shows, onEdit, onDelete, formOpen, editingShow, onAdd, onCancel, onSave, saving, error, refresh }) {
   const [movies, setMovies] = useState([]);
+  const [screens, setScreens] = useState([]);
   const [moviesError, setMoviesError] = useState("");
 
   useEffect(() => {
     let active = true;
-    getAdminMovies()
-      .then((result) => active && setMovies(result))
+    Promise.all([getAdminMovies(), getAdminScreens()])
+      .then(([movieRows, screenRows]) => {
+        if (!active) return;
+        setMovies(movieRows);
+        setScreens(screenRows);
+      })
       .catch((loadError) => active && setMoviesError(loadError.message));
     return () => { active = false; };
   }, [refresh]);
@@ -640,11 +907,11 @@ function ShowsSection({ shows, onEdit, onDelete, formOpen, editingShow, onAdd, o
   return (
     <section className="mt-4">
       <div className="admin-section-heading">
-        <div><h2 className="h4 fw-bold mb-1">Show timings</h2><p className="text-secondary mb-0">Manage screening dates and ticket prices.</p></div>
-        <button className="btn btn-primary" type="button" onClick={onAdd} disabled={!movies.length}>Add show</button>
+        <div><h2 className="h4 fw-bold mb-1">Show timings</h2><p className="text-secondary mb-0">Schedule movies by theatre screen and set prices for each seat category.</p></div>
+        <button className="btn btn-primary" type="button" onClick={onAdd} disabled={!movies.length || !screens.length}>Add show</button>
       </div>
       {moviesError && <div className="alert alert-danger mt-3">{moviesError}</div>}
-      {formOpen && <ShowForm key={editingShow?.id || "new"} show={editingShow} movies={movies} onSave={onSave} onCancel={onCancel} saving={saving} error={error} />}
+      {formOpen && <ShowForm key={editingShow?.id || "new"} show={editingShow} movies={movies} screens={screens} onSave={onSave} onCancel={onCancel} saving={saving} error={error} />}
       <div className="mt-4"><ShowTable shows={shows} onEdit={onEdit} onDelete={onDelete} /></div>
     </section>
   );
@@ -663,8 +930,8 @@ function BookingsTable({ bookings }) {
               {bookings.map((booking) => (
                 <tr key={booking.id}>
                   <td><strong>{booking.customer_name}</strong><small className="d-block text-secondary">{booking.customer_email}</small></td>
-                  <td>{booking.movie_title}</td><td>{displayDate(booking.show_time)}</td>
-                  <td>{booking.seats.join(", ")}</td><td>{formatCurrency(booking.total_amount)}</td>
+                  <td>{booking.movie_title}<small className="d-block text-secondary">{booking.theatre_name} · {booking.screen_name}</small></td><td>{displayDate(booking.show_time)}</td>
+                  <td>{booking.seat_details.map((seat) => `${seat.seat_number} · ${seat.seat_category} · ${formatCurrency(seat.ticket_price)}`).join(", ")}</td><td>{formatCurrency(booking.total_amount)}</td>
                 </tr>
               ))}
             </tbody>
